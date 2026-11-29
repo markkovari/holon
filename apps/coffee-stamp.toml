@@ -9,3 +9,7 @@ kv = "sqlite"
 shop-name = "Roast & Ritual Coffee"
 stamps-required = "8"
 token-ttl-secs = "300"
+
+[triggers]
+pump = "/api/tick"
+interval = 10

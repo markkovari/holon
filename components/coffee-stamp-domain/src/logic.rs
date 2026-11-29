@@ -1,9 +1,12 @@
-//! Pure loyalty stamp-card state transitions (tested natively without a host).
+//! Pure loyalty stamp-card and order-queue state transitions (tested natively without a host).
 
 use serde::{Deserialize, Serialize};
 
 pub const DEFAULT_STAMPS_REQUIRED: u32 = 8;
 pub const DEFAULT_TOKEN_TTL_SECS: i64 = 300;
+pub const EVENT_TOPIC: &str = "coffee.events";
+pub const ANALYTICS_GROUP: &str = "analytics-projector";
+pub const ANALYTICS_PROJECT: &str = "coffee-stamp";
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
@@ -43,6 +46,69 @@ pub struct RewardVoucher {
     pub redeemed: bool,
     pub redeemed_at: Option<i64>,
     pub redeemed_by: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderStatus {
+    Queued,
+    Brewing,
+    Ready,
+    PickedUp,
+}
+
+impl OrderStatus {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::Brewing => "brewing",
+            Self::Ready => "ready",
+            Self::PickedUp => "picked_up",
+        }
+    }
+
+    pub fn next(self) -> Option<Self> {
+        match self {
+            Self::Queued => Some(Self::Brewing),
+            Self::Brewing => Some(Self::Ready),
+            Self::Ready => Some(Self::PickedUp),
+            Self::PickedUp => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct CoffeeOrder {
+    pub id: String,
+    pub order_number: u32,
+    pub drink: String,
+    pub size: String,
+    pub notes: String,
+    pub stamps: u32,
+    pub card_id: Option<String>,
+    pub customer_name: String,
+    pub is_free_reward: bool,
+    pub status: OrderStatus,
+    pub barista: Option<String>,
+    pub stamp_code: Option<String>,
+    pub claim_url: Option<String>,
+    pub placed_at: i64,
+    pub brewing_at: Option<i64>,
+    pub ready_at: Option<i64>,
+    pub picked_up_at: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct DomainEvent {
+    pub id: String,
+    pub kind: String,
+    pub distinct_id: String,
+    pub summary: String,
+    pub at: i64,
+    #[serde(default)]
+    pub props: Vec<(String, String)>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -108,6 +174,61 @@ pub fn apply_redeem(
     Ok(())
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum OrderError {
+    InvalidTransition { from: OrderStatus, to: OrderStatus },
+}
+
+/// Advances an order along `queued -> brewing -> ready -> picked_up`.
+pub fn advance_order(
+    order: &mut CoffeeOrder,
+    target: Option<OrderStatus>,
+    barista: &str,
+    now_secs: i64,
+) -> Result<OrderStatus, OrderError> {
+    let next = match target {
+        Some(t) => t,
+        None => order.status.next().ok_or(OrderError::InvalidTransition {
+            from: order.status,
+            to: OrderStatus::PickedUp,
+        })?,
+    };
+    if order.status.next() != Some(next) {
+        return Err(OrderError::InvalidTransition { from: order.status, to: next });
+    }
+    order.status = next;
+    match next {
+        OrderStatus::Brewing => {
+            order.barista = Some(barista.to_string());
+            order.brewing_at = Some(now_secs);
+        }
+        OrderStatus::Ready => {
+            if order.barista.is_none() {
+                order.barista = Some(barista.to_string());
+            }
+            order.ready_at = Some(now_secs);
+        }
+        OrderStatus::PickedUp => {
+            order.picked_up_at = Some(now_secs);
+        }
+        OrderStatus::Queued => {}
+    }
+    Ok(next)
+}
+
+/// Average seconds from `placed_at` to `ready_at` across orders that reached `ready`.
+pub fn avg_prep_secs(orders: &[CoffeeOrder]) -> u64 {
+    let mut total: i64 = 0;
+    let mut count: u64 = 0;
+    for o in orders {
+        if let Some(ready) = o.ready_at {
+            total += (ready - o.placed_at).max(0);
+            count += 1;
+        }
+    }
+    (total as u64).checked_div(count).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -136,6 +257,28 @@ mod tests {
             expires_at,
             claimed_by: None,
             claimed_at: None,
+        }
+    }
+
+    fn sample_order() -> CoffeeOrder {
+        CoffeeOrder {
+            id: "ord_1".into(),
+            order_number: 101,
+            drink: "Oat Flat White".into(),
+            size: "Regular".into(),
+            notes: "Extra hot".into(),
+            stamps: 1,
+            card_id: Some("card_1".into()),
+            customer_name: "Alice".into(),
+            is_free_reward: false,
+            status: OrderStatus::Queued,
+            barista: None,
+            stamp_code: None,
+            claim_url: None,
+            placed_at: 1000,
+            brewing_at: None,
+            ready_at: None,
+            picked_up_at: None,
         }
     }
 
@@ -188,5 +331,23 @@ mod tests {
             apply_redeem(&mut v, &mut card, "barista-1", 1305),
             Err(RedeemError::AlreadyRedeemed)
         );
+    }
+
+    #[test]
+    fn order_queue_lifecycle_enforces_sequence_and_tracks_prep_time() {
+        let mut o = sample_order();
+        assert_eq!(
+            advance_order(&mut o, Some(OrderStatus::Ready), "Marco", 1020),
+            Err(OrderError::InvalidTransition {
+                from: OrderStatus::Queued,
+                to: OrderStatus::Ready
+            })
+        );
+        assert_eq!(advance_order(&mut o, None, "Marco", 1015), Ok(OrderStatus::Brewing));
+        assert_eq!(o.barista.as_deref(), Some("Marco"));
+        assert_eq!(advance_order(&mut o, None, "Marco", 1060), Ok(OrderStatus::Ready));
+        assert_eq!(advance_order(&mut o, None, "Marco", 1090), Ok(OrderStatus::PickedUp));
+        assert!(advance_order(&mut o, None, "Marco", 1100).is_err());
+        assert_eq!(avg_prep_secs(&[o]), 60);
     }
 }
