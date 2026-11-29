@@ -3,11 +3,15 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>Sign in at the shop</title>
+<title>At the shop</title>
 <!--
-  Opened on the customer's own phone after scanning the kiosk QR. Served at GET /m/{pairId}.
-  Ids: #phoneName  #itWasMe  #notMe  #phoneEmail  #phonePass  #phoneLogin  #phoneMode  #phoneNameInput
-       #stepLogin  #stepConfirm  #stepDone  #stepError  #phoneMsg
+  Opened on the customer's own phone after scanning a QR on the shop screen. Served at GET /m/{pairId}.
+  GET /api/kiosk/pair/{id} says what the code is for (contract: wit/coffee.wit):
+    kind "signin": "Sign in the shop screen as <you>?"  (the kiosk gets your session)
+    kind "order":  "Is this your order?"  (the order is bound to your account, stamps only)
+  Ids: #phoneName (signin)  #phoneOrder (order summary)  #phoneOrderName  #itWasMe  #notMe
+       #phoneEmail  #phonePass  #phoneLogin  #phoneMode  #phoneNameInput
+       #stepLogin  #stepConfirm  #stepDone  #stepError  #phoneMsg  #confirmSignin  #confirmOrder
   The phone keeps its own token in localStorage 'coffee_customer_token'; the kiosk never sees it.
 -->
 <style>
@@ -32,7 +36,9 @@
   #itWasMe:active { transform:translateY(5px); box-shadow:0 3px 0 #1f8a45; }
   #notMe { min-height:56px; width:auto; padding:0 26px; font-size:18px; border-radius:30px; }
   .tick { width:130px; height:130px; margin:0 auto 18px; border-radius:50%; background:var(--ok); color:#06240f; font-size:84px; display:grid; place-items:center; }
-  #phoneName { color:var(--accent-2); }
+  #phoneName, #phoneOrderName { color:var(--accent-2); font-weight:700; }
+  #phoneOrder { margin:0 0 18px; padding:20px 22px; border-radius:22px; background:var(--card-2); border:2px solid var(--border); font-size:24px; font-weight:700; line-height:1.3; }
+  #phoneOrder small { display:block; margin-top:4px; color:var(--accent-2); font-size:26px; }
   #phoneMsg { min-height:28px; margin-top:14px; color:var(--bad); font-weight:600; }
   @media (prefers-reduced-motion: reduce) { * { transition:none !important; animation:none !important; } }
 </style>
@@ -42,8 +48,8 @@
   <div class="logo" aria-hidden="true">☕</div>
 
   <section id="stepLogin" class="hidden">
-    <h1>Sign in to the shop screen</h1>
-    <p>One quick sign-in, then just tap.</p>
+    <h1 id="loginTitle">Sign in to the shop screen</h1>
+    <p id="loginSub">One quick sign-in, then just tap.</p>
     <input id="phoneNameInput" class="field hidden" type="text" placeholder="Your name" aria-label="Your name" autocomplete="name" />
     <input id="phoneEmail" class="field" type="email" placeholder="Email" aria-label="Email" autocomplete="email" />
     <input id="phonePass" class="field" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
@@ -52,8 +58,15 @@
   </section>
 
   <section id="stepConfirm" class="hidden">
-    <h1>Sign in the shop screen as <span id="phoneName"></span>?</h1>
-    <p>Only tap if you're standing at the shop screen right now.</p>
+    <div id="confirmSignin">
+      <h1>Sign in the shop screen as <span id="phoneName"></span>?</h1>
+      <p>Only tap if you're standing at the shop screen right now.</p>
+    </div>
+    <div id="confirmOrder" class="hidden">
+      <h1>Is this your order?</h1>
+      <div id="phoneOrder"></div>
+      <p>The stamp goes to <span id="phoneOrderName"></span>. Only tap if this is the order you just placed.</p>
+    </div>
     <button id="itWasMe" class="btn">It was me</button>
     <button id="notMe" class="btn ghost">Not me</button>
   </section>
@@ -65,8 +78,8 @@
   </section>
 
   <section id="stepError" class="hidden" role="alert">
-    <h1>This code expired</h1>
-    <p>Scan the code on the shop screen again.</p>
+    <h1 id="errTitle">This code expired</h1>
+    <p id="errSub">Scan the code on the shop screen again.</p>
   </section>
 
   <div id="phoneMsg" role="status" aria-live="polite"></div>
@@ -83,6 +96,8 @@
   const steps = ["stepLogin", "stepConfirm", "stepDone", "stepError"];
   const show = (id) => steps.forEach((s) => $(s).classList.toggle("hidden", s !== id));
   const msg = (t) => { $("phoneMsg").textContent = t || ""; };
+  const eur = (c) => "€" + (Math.max(0, c) / 100).toFixed(2);
+  let kind = "signin", orderInfo = null;
 
   async function api(path, opts = {}) {
     const headers = { "content-type": "application/json" };
@@ -95,13 +110,37 @@
     return d;
   }
 
+  function fail(status) {
+    if (kind === "order") {
+      $("errTitle").textContent = "This code expired or the order is already paid";
+      $("errSub").textContent = "Orders can only be linked while the shop screen is still showing the code, before you pay.";
+    } else {
+      $("errTitle").textContent = "This code expired";
+      $("errSub").textContent = status === 409 ? "It was already used. Scan the code on the shop screen again." : "Scan the code on the shop screen again.";
+    }
+    show("stepError"); msg("");
+  }
+
+  function paintKind() {
+    const order = kind === "order";
+    $("confirmSignin").classList.toggle("hidden", order);
+    $("confirmOrder").classList.toggle("hidden", !order);
+    $("loginTitle").textContent = order ? "Sign in to collect your stamp" : "Sign in to the shop screen";
+    $("loginSub").textContent = order ? "One quick sign-in, then tap “It was me”." : "One quick sign-in, then just tap.";
+    if (order && orderInfo) {
+      $("phoneOrder").innerHTML = `Order #${esc(orderInfo.orderNumber)}<small>${esc(orderInfo.summary || "")}${orderInfo.chargeCents != null ? " · " + eur(orderInfo.chargeCents) : ""}</small>`;
+    }
+  }
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+
   async function confirmStep() {
     try {
       const me = await api("/api/me");
-      $("phoneName").textContent = me.name || me.email || "your account";
-      show("stepConfirm"); msg("");
+      const who = me.name || me.email || "your account";
+      $("phoneName").textContent = who; $("phoneOrderName").textContent = who;
+      paintKind(); show("stepConfirm"); msg("");
     } catch (e) {
-      if (e.status === 401) { token = null; try { localStorage.removeItem(KEY); } catch {} show("stepLogin"); msg(""); }
+      if (e.status === 401) { token = null; try { localStorage.removeItem(KEY); } catch {} paintKind(); show("stepLogin"); msg(""); }
       else msg(e.message);
     }
   }
@@ -110,13 +149,21 @@
     $("itWasMe").disabled = $("notMe").disabled = true;
     try {
       await api(`/api/kiosk/pair/${encodeURIComponent(pairId)}/approve`, { method: "POST", body: { approve } });
-      if (approve) { $("doneTitle").textContent = "You're signed in on the shop screen"; $("doneSub").textContent = "Look up — your stamps and offers are there. You can close this page."; }
-      else { $("doneTitle").textContent = "Okay, we didn't sign you in"; $("doneSub").textContent = "The shop screen stays as it was."; }
+      if (approve && kind === "order") {
+        $("doneTitle").textContent = "✓ Stamp will count when you pay";
+        $("doneSub").textContent = "Offers and free coffee need signing in before you order. You can close this page.";
+      } else if (approve) {
+        $("doneTitle").textContent = "You're signed in on the shop screen";
+        $("doneSub").textContent = "Look up — your stamps and offers are there. You can close this page.";
+      } else {
+        $("doneTitle").textContent = kind === "order" ? "Okay, this order stays a guest order" : "Okay, we didn't sign you in";
+        $("doneSub").textContent = "The shop screen stays as it was.";
+      }
       show("stepDone"); msg("");
     } catch (e) {
-      if (e.status === 401) { token = null; show("stepLogin"); msg("Please sign in again."); }
+      if (e.status === 401) { token = null; paintKind(); show("stepLogin"); msg("Please sign in again."); }
       else if (e.net) msg(e.message);
-      else show("stepError");
+      else fail(e.status);
     } finally { $("itWasMe").disabled = $("notMe").disabled = false; }
   }
   $("itWasMe").addEventListener("click", () => answer(true));
@@ -146,9 +193,20 @@
   });
   [$("phoneEmail"), $("phonePass"), $("phoneNameInput")].forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") $("phoneLogin").click(); }));
 
-  if (!pairId || pairId === "m") show("stepError");
-  else if (token) confirmStep();
-  else show("stepLogin");
+  async function boot() {
+    if (!pairId || pairId === "m") return fail();
+    try {
+      const p = await api(`/api/kiosk/pair/${encodeURIComponent(pairId)}`, { anon: true });
+      kind = p.kind === "order" ? "order" : "signin"; orderInfo = p.order || null;
+      if (p.status && p.status !== "pending") return fail();
+    } catch (e) {
+      if (!e.net) return fail(e.status);
+      msg(e.message); // no signal: show the page anyway, the tap will say what happened
+    }
+    paintKind();
+    if (token) confirmStep(); else show("stepLogin");
+  }
+  boot();
 })();
 </script>
 </body>

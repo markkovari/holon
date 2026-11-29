@@ -1,6 +1,7 @@
-// Promo cut, three roles: the owner launches a promo, a customer signs in at the kiosk with their
-// phone and orders, the barista confirms it is really them, and the owner watches it land.
-// ~58 s, 1920x1080, 60 fps. Four real surfaces (kiosk, the customer's phone, barista, owner) share one
+// Promo cut, three roles: the owner reads the busy hours and launches a promo, a customer signs in at the
+// kiosk with their phone and orders, the barista just sees who it is for and what to charge, and a guest
+// shows what happens when someone scans their order's QR from behind.
+// About 80 s, 1920x1080, 60 fps. Four real surfaces (kiosk, the customer's phone, barista, owner) share one
 // stage; a scripted camera shows only the one where the action is, with bezier-eased zooms and pans,
 // a visible cursor, high-contrast subtitles and a role label that changes colour with the role.
 //
@@ -59,7 +60,7 @@ html,body{margin:0;width:${W}px;height:${H}px;overflow:clip;background:var(--bg)
 #sub b{color:#ffd60a}
 #sub .r{font:900 .52em/1 system-ui;letter-spacing:1.5px;padding:.22em .55em;border-radius:.4em;margin-right:.55em;vertical-align:.12em;color:#000;font-style:normal}
 .r.c{background:var(--c)}.r.b{background:var(--b)}.r.o{background:var(--o);color:#fff}
-#fade{position:fixed;inset:0;background:#000;opacity:0;z-index:15;pointer-events:none;transition:opacity .35s}
+#fade{position:fixed;inset:0;background:#000;opacity:0;z-index:15;pointer-events:none;transition:opacity .25s}
 #pill{position:fixed;left:40px;top:34px;z-index:25;font:900 34px system-ui;letter-spacing:3px;color:#000;padding:12px 28px;border-radius:999px;
  border:4px solid #fff;box-shadow:0 8px 30px #000a;opacity:0;transition:opacity .3s,background .3s,color .3s}
 #card{position:fixed;inset:0;background:radial-gradient(circle at 50% 40%,#3a1d0c,#0b0705);color:#fff;display:flex;flex-direction:column;
@@ -108,9 +109,14 @@ const page = await ctx.newPage();
 
 // --- the shop, before the camera rolls -----------------------------------------------------------
 const { members } = await seed();
-const pairings = [];
+const binds = []; // every pairing id the kiosk was handed: sign-in codes, and the QR on an order
 ctx.on("response", async (r) => {
-  if (r.request().method() === "POST" && r.url().endsWith("/api/kiosk/pair")) pairings.push((await r.json().catch(() => ({}))).id);
+  if (r.request().method() !== "POST") return;
+  const u = r.url();
+  const body = async () => r.json().catch(() => ({}));
+  if (u.endsWith("/api/kiosk/pair")) binds.push((await body()).id);
+  else if (u.endsWith("/api/orders")) binds.push((await body()).bind?.id);
+  else if (u.endsWith("/reset")) binds.push((await body()).bind?.id);
 });
 await page.setContent(STAGE);
 const F = SLOTS.map((_, i) => page.frameLocator(`#p${i}`));
@@ -158,11 +164,11 @@ const camTo = async (p, cx, cy, s, ms, e, cut) => {
   const args = [...clampTo(p, cx, cy, s), s];
   if (!cut) return page.evaluate(([x, y, s, ms, e]) => window.camTo(x, y, s, ms, e), [...args, ms, e]);
   await page.evaluate(() => { document.getElementById("fade").style.opacity = 1; });
-  await sleep(300);
+  await sleep(220);
   await page.evaluate(([x, y, s]) => window.camTo(x, y, s, 1, "inout"), args);
   await sleep(60);
   await page.evaluate(() => { document.getElementById("fade").style.opacity = 0; });
-  await sleep(300);
+  await sleep(220);
 };
 const cam = async (p, r, ms = 1100, { s: forced, e = "inout", bias = 0, lift = true, cut = false } = {}) => {
   const w = toWorld(p, r);
@@ -227,123 +233,164 @@ try {
   await sleep(2600);
   await card("");
 
-  // 1 — OWNER launches a promo -----------------------------------------------------------------
-  mark("owner promo");
+  // 1 — OWNER reads the busy hours ------------------------------------------------------------------
+  mark("owner trends");
   await role("owner");
-  await say("owner", `Launch a <b>promo</b> in seconds`);
+  await say("owner", `When are you <b>busiest</b>? Opening to closing, at a glance`);
   await camAt(at.owner, 960, 330, 1.0, 1100, "inout", true);
+  await click(at.owner, F[at.owner].locator("#tabTrends"), 700);
+  await F[at.owner].locator("#hourChart .bar").first().waitFor();
+  await F[at.owner].locator("html").evaluate(() => scrollTo(0, 0));
+  await camSel(at.owner, "#trendSummary", 1000, { s: 1.0, lift: false });
+  await sleep(1000);
+  await camSel(at.owner, "#hourChart", 1100, { s: 1.0 });
+  await sleep(1300);
+  await say("owner", `Which coffees? How big are the orders? <b>Filter anything</b>`);
+  await click(at.owner, F[at.owner].locator('#fItems .chip[data-v="3+"]'), 800);
+  await sleep(1400);
+  await F[at.owner].locator("#fDrink").evaluate((el) => { el.value = "Ceremonial Matcha"; el.dispatchEvent(new Event("change", { bubbles: true })); });
+  await goTo(at.owner, F[at.owner].locator("#fDrink"), 700);
+  await sleep(1300);
+  await click(at.owner, F[at.owner].locator("#resetFilters"), 700);
+  await sleep(700);
+  await say("owner", `Busy weekdays, quiet afternoons: <b>staff and bake to match</b>`);
+  await camSel(at.owner, "#heatmap", 1100, { s: 1.0 });
+  await sleep(2000);
+
+  // 2 — OWNER launches a promo ------------------------------------------------------------------
+  mark("owner promo");
+  await say("owner", `Quiet afternoon? Launch a <b>promo</b> in seconds`);
+  await F[at.owner].locator("html").evaluate(() => scrollTo(0, 0));
+  await camAt(at.owner, 960, 330, 1.0, 900);
   await click(at.owner, F[at.owner].locator("#tabPromos"), 700);
   await camAt(at.owner, 960, 300, 1.0, 900);
   await type(at.owner, F[at.owner].locator("#promoTitle"), "Rainy-day flat white", 70);
   await click(at.owner, F[at.owner].locator("#createPromo"), 600);
   await F[at.owner].locator('.promo[data-state="draft"]').first().waitFor();
   await camAt(at.owner, 960, 520, 1.0, 900);
-  await sleep(400);
   await say("owner", `One tap: <b>inbox + email</b> to every member`);
   await click(at.owner, F[at.owner].locator(".sendPromo").first(), 700);
   await click(at.owner, F[at.owner].locator("#confirmYes"), 600);
   await F[at.owner].locator(".promoResult").first().waitFor();
-  await sleep(1800);
+  await sleep(1500);
 
-  // 2 — CUSTOMER signs in at the kiosk with their phone -----------------------------------------
+  // 3 — CUSTOMER signs in at the kiosk with their phone -----------------------------------------
   mark("kiosk sign-in");
   await role("customer");
-  await say("customer", `No password: scan the shop QR, tap <b>“It was me”</b>`);
+  await say("customer", `Sign in with your phone: scan, tap <b>“It was me”</b>`);
   await camAt(at.kiosk, 960, 540, 1.0, 1100, "inout", true);
   await sleep(600);
   await click(at.kiosk, F[at.kiosk].locator("#signInBtn"), 800);
   await F[at.kiosk].locator("#pairQr svg, #pairQr img").first().waitFor();
   await camSel(at.kiosk, "#pairQr", 900, { s: 1.3, lift: false });
   await sleep(900);
-  await page.evaluate(([i, url]) => { document.getElementById("p" + i).src = url; }, [at.phone, `${ORIGIN.kiosk}/m/${pairings.at(-1)}`]);
+  await page.evaluate(([i, url]) => { document.getElementById("p" + i).src = url; }, [at.phone, `${ORIGIN.kiosk}/m/${binds.at(-1)}`]);
   await F[at.phone].locator("#itWasMe").waitFor();
   await camSel(at.phone, "#itWasMe", 1100, { cut: true, s: 1.5, lift: false });
   await sleep(1000);
   await click(at.phone, F[at.phone].locator("#itWasMe"), 800);
   await sleep(900);
 
-  // 3 — CUSTOMER orders her usual with the promo ---------------------------------------------------
+  // 4 — CUSTOMER orders her usual with the promo ---------------------------------------------------
   mark("kiosk order");
-  await say("customer", `Signed in. Her <b>usual</b> is one tap away`);
-  await F[at.kiosk].locator("#greeting").filter({ hasText: "Maya" }).waitFor({ timeout: 15000 });
+  await say("customer", `The screen says who you are: <b>stamps, offers, free coffee</b>`);
+  await F[at.kiosk].locator("#banner").filter({ hasText: "Maya" }).waitFor({ timeout: 15000 });
   await camAt(at.kiosk, 960, 330, 1.15, 1100, "inout", true);
-  await sleep(900);
-  await click(at.kiosk, F[at.kiosk].locator('.usual[data-drink="Oat Flat White"]').first(), 800);
+  await sleep(1300);
+  await say("customer", `Her usual, two coffees: <b>one tap</b>`);
+  await click(at.kiosk, F[at.kiosk].locator("#usualRow .usual", { hasText: "Oat Flat White" }).first(), 800);
+  await camSel(at.kiosk, "#cart", 900, { s: 1.35 });
+  await sleep(700);
   await say("customer", `The promo is waiting: <b>−20%</b>`);
-  await camSel(at.kiosk, "#offers", 900, { s: 1.6 });
-  await click(at.kiosk, F[at.kiosk].locator(".offer").first(), 700);
-  await sleep(500);
+  await click(at.kiosk, F[at.kiosk].locator("#offers .offer").first(), 700);
+  await sleep(700);
   await click(at.kiosk, F[at.kiosk].locator("#orderBtn"), 800);
-  await say("customer", `“Tell the barista your name”: <b>they'll confirm it's you</b>`);
+  await say("customer", `Pay at the counter. <b>Her stamp counts when she does</b>`);
   await F[at.kiosk].locator("#confirm:not(.hidden)").waitFor();
-  await camAt(at.kiosk, 960, 540, 1.25, 1000);
-  await sleep(1700);
-
-  // 4 — BARISTA runs the order and does the handshake -----------------------------------------------
-  mark("barista");
-  await role("barista");
-  await say("barista", `The order lands in the queue`);
-  await camSel(at.barista, "^^#colQueued", 1000, { cut: true, s: 1.2 });
-  await F[at.barista].locator('.ticket[data-status="queued"]').first().waitFor({ timeout: 15000 });
-  await sleep(900);
-  await say("barista", `Brew. Ready. <b>Hand it over.</b>`);
-  await click(at.barista, F[at.barista].locator(".ticket .advance").first(), 800);
-  await F[at.barista].locator('.ticket[data-status="brewing"]').first().waitFor();
-  await sleep(400);
-  await click(at.barista, F[at.barista].locator(".ticket .advance").first(), 700);
-  await F[at.barista].locator(".handshake").first().waitFor();
-  await say("barista", `Is it really <b>Maya</b>? Stamps &amp; discount wait for a yes`);
-  await camSel(at.barista, ".handshake", 1000, { s: 2 });
-  await sleep(1600);
-  await click(at.barista, F[at.barista].locator(".confirmYes").first(), 800);
-  await sleep(900);
-  await click(at.barista, F[at.barista].locator(".ticket .advance").first(), 600).catch(() => {});
-
-  // 5 — CUSTOMER sees the stamp land ------------------------------------------------------------
-  mark("stamp");
-  await role("customer");
-  await say("customer", `Confirmed: <b>stamp collected ✓</b>`);
-  await camAt(at.kiosk, 960, 540, 1.25, 1000, "inout", true);
-  await F[at.kiosk].locator('#confirmClaim[data-c="confirmed"]').waitFor({ timeout: 15000 });
-  await sleep(1500);
-  await click(at.kiosk, F[at.kiosk].locator("#confirmDone"), 700).catch(() => {});
-  await say("customer", `Her card: <b>one stamp closer</b> to a free coffee`);
-  await camSel(at.kiosk, "#card", 1000, { s: 1.5 });
+  await camAt(at.kiosk, 960, 540, 1.2, 1000);
   await sleep(2000);
 
-  // 6 — someone else tries to claim a coffee that is not theirs ---------------------------------------
-  mark("not them");
-  const tom = (await call("POST", "/api/orders", { drink: "Double Espresso", size: "Regular", mods: [], name: "Tom" })).data.order;
-  await call("POST", `/api/me/orders/${tom.orderNumber}/claim`, null, members.Eve);
+  // 5 — BARISTA sees who it is for and what to charge -------------------------------------------------
+  mark("barista");
   await role("barista");
-  await say("barista", `Someone claims a coffee that isn't theirs…`);
+  await say("barista", `The ticket says <b>who it's for</b> and <b>what to charge</b>`);
   await camSel(at.barista, "^^#colQueued", 1000, { cut: true, s: 1.2 });
   await F[at.barista].locator('.ticket[data-status="queued"]').first().waitFor({ timeout: 15000 });
-  await sleep(700);
+  await sleep(1800);
+  await say("barista", `Brew. Ready. <b>Paid ✓ and handed over.</b> No scanning, no questions`);
   await click(at.barista, F[at.barista].locator(".ticket .advance").first(), 800);
   await F[at.barista].locator('.ticket[data-status="brewing"]').first().waitFor();
-  await click(at.barista, F[at.barista].locator(".ticket .advance").first(), 700);
-  await F[at.barista].locator(".handshake").first().waitFor();
-  await say("barista", `Not them? <b>Full price, no stamps.</b>`);
-  await camSel(at.barista, ".handshake", 900, { s: 2 });
-  await sleep(1100);
-  await click(at.barista, F[at.barista].locator(".confirmNo").first(), 800);
-  await sleep(1500);
-
-  // 7 — OWNER sees it all -----------------------------------------------------------------------
-  mark("owner analytics");
-  await role("owner");
-  await say("owner", `Every cup, every stamp, <b>live</b>`);
-  await camAt(at.owner, 960, 330, 1.2, 1000, "inout", true);
-  await click(at.owner, F[at.owner].locator("#tabOverview"), 700);
-  await F[at.owner].locator("html").evaluate(() => scrollTo(0, 0));
-  await camAt(at.owner, 960, 330, 1.0, 1000);
-  await sleep(1700);
-  await F[at.owner].locator("#eventFeed").evaluate((el) => el.scrollIntoView({ block: "center", behavior: "smooth" }));
   await sleep(500);
-  await say("owner", `Handshakes, promos, loyalty: <b>all in one feed</b>`);
-  await camSel(at.owner, "#eventFeed", 1100, { s: 1.05 });
+  await click(at.barista, F[at.barista].locator(".ticket .advance").first(), 700);
+  await F[at.barista].locator('.ticket[data-status="ready"]').first().waitFor();
+  await camSel(at.barista, '.ticket[data-status="ready"]', 900, { s: 1.6 });
+  await sleep(1100);
+  await click(at.barista, F[at.barista].locator(".ticket .advance").first(), 800);
+  await sleep(1000);
+
+  // 6 — CUSTOMER: paid, stamp on the card -----------------------------------------------------------
+  mark("stamp");
+  await role("customer");
+  await say("customer", `Paid ✓. The stamp counts: <b>one closer to a free coffee</b>`);
+  await camAt(at.kiosk, 960, 540, 1.2, 1000, "inout", true);
+  await F[at.kiosk].locator("#confirmApproved").waitFor({ state: "visible", timeout: 15000 });
+  await sleep(1500);
+  await click(at.kiosk, F[at.kiosk].locator("#confirmDone"), 700);
+  await camSel(at.kiosk, "#card", 1000, { s: 1.5 });
+  await sleep(1800);
+
+  // 7 — a guest, and someone scanning the QR from behind -----------------------------------------------
+  mark("guest and QR");
+  await say("customer", `No account? Order as a <b>guest</b>`);
+  await camAt(at.kiosk, 960, 540, 1.0, 900);
+  await click(at.kiosk, F[at.kiosk].locator("#signOutBtn"), 700);
+  await sleep(700);
+  for (const d of ["Ceremonial Matcha", "Ceremonial Matcha", "Iced Caramel Latte"]) {
+    await click(at.kiosk, F[at.kiosk].locator(`#menu .drink[data-drink="${d}"]`), 700);
+  }
+  await click(at.kiosk, F[at.kiosk].locator("#orderBtn"), 800);
+  await F[at.kiosk].locator("#bindQr svg, #bindQr img").first().waitFor();
+  await say("customer", `Scan the order's QR to <b>collect a stamp</b>`);
+  await camAt(at.kiosk, 960, 540, 1.2, 1000);
+  await sleep(1500);
+  // Eve, standing behind, scans first.
+  await F[at.phone].locator("html").evaluate((_, t) => localStorage.setItem("coffee_customer_token", t), members.Eve);
+  await page.evaluate(([i, url]) => { document.getElementById("p" + i).src = url; }, [at.phone, `${ORIGIN.kiosk}/m/${binds.at(-1)}`]);
+  await F[at.phone].locator("#confirmOrder:not(.hidden) #itWasMe, #itWasMe").first().waitFor();
+  await say("customer", `Someone behind you scans it first…`);
+  await camSel(at.phone, "#phoneOrder", 1100, { cut: true, s: 1.4, lift: false });
+  await sleep(1200);
+  await click(at.phone, F[at.phone].locator("#itWasMe"), 800);
+  await sleep(700);
+  await camAt(at.kiosk, 960, 540, 1.2, 1000, "inout", true);
+  await F[at.kiosk].locator("#confirmIdentity").filter({ hasText: "Eve" }).waitFor({ timeout: 15000 });
+  await say("customer", `The screen shows <b>their name</b>, not yours. Tap “Not you?”`);
+  await sleep(2000);
+  await click(at.kiosk, F[at.kiosk].locator("#notYou"), 800);
+  await F[at.kiosk].locator("#confirmIdentity").filter({ hasText: /guest/i }).waitFor({ timeout: 10000 });
+  await say("customer", `Fresh QR. <b>Now you scan.</b>`);
+  await sleep(1400);
+  await F[at.phone].locator("html").evaluate((_, t) => localStorage.setItem("coffee_customer_token", t), members.Maya);
+  await page.evaluate(([i, url]) => { document.getElementById("p" + i).src = url; }, [at.phone, `${ORIGIN.kiosk}/m/${binds.at(-1)}`]);
+  await F[at.phone].locator("#itWasMe").waitFor();
+  await camSel(at.phone, "#phoneOrder", 1100, { cut: true, s: 1.4, lift: false });
+  await sleep(900);
+  await click(at.phone, F[at.phone].locator("#itWasMe"), 800);
+  await camAt(at.kiosk, 960, 540, 1.2, 1000, "inout", true);
+  await F[at.kiosk].locator("#confirmIdentity").filter({ hasText: "Maya" }).waitFor({ timeout: 15000 });
   await sleep(2200);
+
+  // 8 — OWNER sees today land --------------------------------------------------------------------
+  mark("owner today");
+  await role("owner");
+  await say("owner", `Today's orders appear as they <b>happen</b>`);
+  await F[at.owner].locator("html").evaluate(() => scrollTo(0, 0));
+  await click(at.owner, F[at.owner].locator("#tabTrends"), 400).catch(() => {});
+  await camAt(at.owner, 960, 330, 1.0, 1000, "inout", true);
+  await click(at.owner, F[at.owner].locator("#rangeToday"), 700);
+  await sleep(1200);
+  await camSel(at.owner, "#hourChart", 1000, { s: 1.0 });
+  await sleep(2400);
 
   // 8 — CTA --------------------------------------------------------------------------------------
   mark("cta");

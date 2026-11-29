@@ -8,7 +8,12 @@ kv = "sqlite"
 [config]
 shop-name = "Roast & Ritual Coffee"
 stamps-required = "8"
-token-ttl-secs = "300"
+# The shop's clock (minutes ahead of UTC) and opening hours: the owner's hours-of-day charts.
+utc-offset-minutes = "60"
+opening-hour = "7"
+closing-hour = "18"
+# Showcase shop: lets the owner load a fortnight of demo history once. Remove for a real shop.
+demo-data = "on"
 
 [triggers]
 pump = "/api/tick"

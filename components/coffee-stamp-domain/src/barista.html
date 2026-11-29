@@ -6,15 +6,17 @@
 <title>Barista — Roast & Ritual</title>
 <!--
   Barista screen (GET /barista): the live order queue as a kitchen display. Staff sign-in first.
+  No scanning and no decisions: the ticket says who the order is for and what to charge; the barista
+  takes the money elsewhere and taps Paid ✓ (POST /api/orders/{id}/approve), which later moves to a till screen.
   Stable ids for the screen recorder:
     gate:     #gate #email #password #loginBtn #gateMsg #gateSignOut
-    header:   #roleBadge #ownerLink #signOut #counterBtn #beepToggle #queueMeta
-    walk-in:  #walkinName #walkinDrink #walkinAdd
+    header:   #roleBadge #ownerLink #signOut #beepToggle #queueMeta
+    walk-in:  #walkinName #walkinDrink #walkinQty (#walkinMinus #walkinPlus) #walkinAdd
     board:    #board #colQueued #colBrewing #colReady  (#cntQueued #cntBrewing #cntReady)
-              .ticket[data-id][data-status][data-claim]  .advance (the one big action button per ticket)
-              .handshake (Ready + claim requested)  .confirmYes  .confirmNo  .charge (amount to take)
-    counter:  #counterDrawer #counterClose #mintDrink #mintStamps #mintBtn #issuedQrSvg #issuedCode
-              #redeemCode #redeemBtn
+              .ticket[data-id][data-status][data-paid]   one per order, inside it:
+                .t-count (coffees in the order)  .items > .item (name, ×qty, size · mods)  .identity ('Maya ★ member' / 'Guest')
+                .chip.promo (−20% promo)  .chip.free (FREE COFFEE)  .paidChip (Paid ✓)  .charge (what to take)
+                .advance (the one big action button)  .approve (small 'Paid ✓' for customers who pay up front)
 -->
 <style>
   :root {
@@ -67,6 +69,11 @@
   .walkin { display: flex; align-items: center; gap: 10px; background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 10px 14px; margin-bottom: 14px; flex-wrap: wrap; }
   .walkin b { font-size: 14px; color: var(--accent-2); margin-right: 4px; }
   .walkin input { flex: 1; min-width: 160px; }
+  .qty { display: inline-flex; align-items: center; background: var(--card-2); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+  .qty button { background: transparent; color: var(--text); border: 0; width: 38px; height: 42px; font-size: 20px; font-weight: 800; }
+  .qty button:hover { background: rgba(255,255,255,.08); }
+  .qty input { min-width: 0; width: 44px; text-align: center; border: 0; border-radius: 0; padding: 0; background: transparent; font-weight: 800; -moz-appearance: textfield; }
+  .qty input::-webkit-outer-spin-button, .qty input::-webkit-inner-spin-button { -webkit-appearance: none; margin: 0; }
   #queueMeta { font-size: 13px; color: var(--muted); margin-left: auto; }
 
   /* board */
@@ -86,7 +93,7 @@
   @keyframes fresh { 0% { box-shadow: 0 0 0 3px var(--accent-2), 0 0 28px rgba(244,196,122,.55); background: #3a2b20; } 100% { box-shadow: none; } }
   .t-top { display: flex; align-items: baseline; justify-content: space-between; gap: 10px; }
   .t-num { font-size: 30px; font-weight: 900; color: var(--accent-2); line-height: 1; }
-  .t-drink { font-size: 22px; font-weight: 800; flex: 1; margin-left: 12px; }
+  .t-count { flex: 1; margin-left: 12px; }
   .t-wait { font-size: 13px; color: var(--muted); white-space: nowrap; font-weight: 700; }
   .t-wait.slow { color: var(--warn); }
   .t-who { margin: 8px 0 6px; font-size: 16px; color: var(--text); display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
@@ -99,29 +106,25 @@
   .charge { display: flex; align-items: baseline; justify-content: space-between; margin: 2px 0 10px; padding: 8px 14px; border-radius: 12px; background: rgba(255,255,255,.06); }
   .charge span { font-size: 13px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: .6px; }
   .charge b { font-size: 34px; font-weight: 900; color: var(--accent-2); }
-  .handshake { border: 2px solid var(--accent-2); background: rgba(244,196,122,.1); border-radius: 14px; padding: 14px; }
-  .hs-q { font-size: 22px; margin-bottom: 4px; }
-  .hs-q b { color: var(--accent-2); }
-  .hs-line { font-size: 16px; margin-bottom: 12px; color: var(--text); }
-  .hs-btns { display: grid; grid-template-columns: 1.4fr 1fr; gap: 10px; }
-  .hs-btns button { font-size: 19px; padding: 16px 12px; border-radius: 12px; }
+  .t-count { font-size: 15px; font-weight: 800; color: var(--muted); }
+  .items { margin: 10px 0 8px; display: flex; flex-direction: column; gap: 6px; }
+  .item { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; background: rgba(255,255,255,.05); border-radius: 10px; padding: 8px 12px; }
+  .i-name { font-size: 21px; font-weight: 800; }
+  .i-qty { font-size: 21px; font-weight: 900; color: var(--accent-2); }
+  .i-opts { font-size: 14px; color: var(--muted); font-weight: 600; flex-basis: 100%; }
+  .identity { font-size: 17px; font-weight: 700; display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin: 6px 0; }
+  .identity.member { color: var(--accent-2); }
+  .identity.guest { color: var(--muted); }
+  .chip.free { background: rgba(244,196,122,.28); color: var(--accent-2); letter-spacing: .6px; }
+  .paidChip { font-size: 12px; font-weight: 800; padding: 3px 10px; border-radius: 99px; background: rgba(74,222,128,.22); color: var(--ok); letter-spacing: .4px; }
+  .actions { display: flex; gap: 10px; align-items: stretch; }
+  .actions .advance { flex: 1; }
+  .approve { font-size: 15px; font-weight: 800; padding: 0 16px; border-radius: 12px; white-space: nowrap; color: var(--ok); border-color: rgba(74,222,128,.45); }
   .advance { width: 100%; font-size: 19px; padding: 15px 18px; border-radius: 12px; }
   .empty { text-align: center; color: var(--muted); font-size: 15px; padding: 30px 10px; }
 
-  /* counter drawer */
-  #counterDrawer { position: fixed; top: 0; right: 0; bottom: 0; width: min(440px, 100%); background: var(--card); border-left: 1px solid var(--border); padding: 24px; box-shadow: -12px 0 40px rgba(0,0,0,.5); transform: translateX(105%); transition: transform .28s cubic-bezier(.65,0,.35,1); z-index: 50; overflow-y: auto; }
-  #counterDrawer.open { transform: none; }
-  #counterDrawer h2 { margin: 0 0 4px; font-size: 22px; }
-  #counterDrawer h3 { margin: 22px 0 8px; font-size: 15px; color: var(--accent-2); }
-  #counterDrawer .row { display: flex; gap: 10px; flex-wrap: wrap; }
-  #counterDrawer .row > * { flex: 1; }
-  #counterClose { float: right; }
-  .qr-box { background: #fff; border-radius: 12px; padding: 12px; display: inline-flex; flex-direction: column; align-items: center; color: #17120f; margin-top: 12px; }
-  .qr-box svg { width: 190px; height: 190px; display: block; }
-  .qr-box code { font-size: 13px; font-weight: 800; margin-top: 6px; }
-
   .toast { position: fixed; bottom: 22px; left: 50%; transform: translateX(-50%); background: #2f241d; border: 1px solid var(--accent); color: var(--text); padding: 12px 22px; border-radius: 99px; font-size: 15px; font-weight: 700; box-shadow: 0 8px 24px rgba(0,0,0,.45); display: none; z-index: 99; }
-  @media (max-width: 980px) { #board { grid-template-columns: 1fr; } body { padding: 12px; } .t-drink { font-size: 19px; } }
+  @media (max-width: 980px) { #board { grid-template-columns: 1fr; } body { padding: 12px; } .i-name, .i-qty { font-size: 19px; } }
 </style>
 </head>
 <body>
@@ -146,7 +149,6 @@
     </div>
     <div class="head-right">
       <label class="toggle"><input id="beepToggle" type="checkbox" style="min-width:0" /> Sound on new order</label>
-      <button id="counterBtn" class="secondary" type="button">Counter · QR &amp; vouchers</button>
       <a id="ownerLink" class="link hidden" href="/owner">Owner view →</a>
       <span id="roleBadge" class="role">BARISTA</span>
       <button id="signOut" class="secondary" type="button">Sign out</button>
@@ -157,6 +159,7 @@
     <b>Walk-in</b>
     <input id="walkinName" placeholder="Guest name (optional)" />
     <select id="walkinDrink"></select>
+    <span class="qty" aria-label="Number of coffees"><button id="walkinMinus" type="button" aria-label="One fewer">−</button><input id="walkinQty" type="number" min="1" max="10" value="1" aria-label="Coffees" /><button id="walkinPlus" type="button" aria-label="One more">+</button></span>
     <button id="walkinAdd" class="primary" type="button">Add order</button>
     <span id="queueMeta"></span>
   </div>
@@ -167,24 +170,6 @@
     <div class="q-col ready"><h3><span>Ready for pickup</span><span class="count" id="cntReady">0</span></h3><div class="col-body" id="colReady"></div></div>
   </div>
 </div>
-
-<aside id="counterDrawer" aria-label="Counter">
-  <button id="counterClose" class="secondary" type="button">Close ✕</button>
-  <h2>Counter</h2>
-  <div class="muted" style="font-size:14px">Hand out a stamp QR, or redeem a free coffee.</div>
-
-  <h3>Mint a stamp QR</h3>
-  <div class="row">
-    <select id="mintDrink"></select>
-    <select id="mintStamps"><option value="1">1 stamp</option><option value="2">2 stamps (bonus)</option></select>
-  </div>
-  <div style="margin-top:10px"><button id="mintBtn" class="primary" type="button">Generate stamp QR</button></div>
-  <div id="issuedWrap" class="hidden"><div class="qr-box"><div id="issuedQrSvg"></div><code id="issuedCode"></code></div><div class="muted" id="issuedMeta" style="margin-top:8px;font-size:13px"></div></div>
-
-  <h3>Redeem a free coffee</h3>
-  <div class="row"><input id="redeemCode" placeholder="FREE-XXXXXXXX" /></div>
-  <div style="margin-top:10px"><button id="redeemBtn" class="primary" type="button">Redeem free coffee</button></div>
-</aside>
 
 <div id="toast" class="toast"></div>
 
@@ -279,7 +264,6 @@ async function loadMenu() {
   } catch (e) {}
   const opts = names.map((n) => `<option>${esc(n)}</option>`).join("");
   $("walkinDrink").innerHTML = opts;
-  $("mintDrink").innerHTML = opts;
 }
 
 const money = (c) => (c / 100).toFixed(2);
@@ -292,48 +276,42 @@ function waitInfo(o) {
 }
 
 const eur = (c) => "€" + money(c);
+const approved = (o) => o.purchaseApprovedAt != null && o.purchaseApprovedAt !== 0;
+const plural = (n, w) => n + " " + w + (n === 1 ? "" : "s");
 
-// The handover handshake: a requested claim has to be decided by the barista before the order can be
-// picked up (the server answers 409 claim_pending otherwise), so a plain "Picked up" is never offered then.
-function ticketHtml(o, btn) {
+// One ticket per order: what to make (items), who it is for, what to take, and one big button.
+// Identity is information, not a decision: the kiosk already showed the customer who it is bound to.
+function ticketHtml(o) {
   const w = waitInfo(o);
-  const claim = o.claimStatus || "none";
-  const who = o.claimantName || (o.cardId ? o.customerName : "");
-  const chips = [`<span class="chip size">${esc(o.size)}</span>`]
-    .concat((o.mods || []).map((m) => `<span class="chip">${esc(m)}</span>`));
-  if (o.discountCents > 0) chips.push(`<span class="chip promo">PROMO −${eur(o.discountCents)}</span>`);
-  if (claim === "requested" || (claim === "none" && o.cardId)) chips.push(`<span class="chip member">★ member: ${esc(who || "—")}</span>`);
-  if (claim === "confirmed") chips.push(`<span class="chip promo">★ stamps credited</span>`);
-  if (claim === "rejected") chips.push(`<span class="chip warn">full price, no stamps</span>`);
+  const paid = approved(o);
+  const member = !!(o.boundTo || o.cardId);
+  const memberName = o.boundTo || o.customerName || "member";
+  const items = (o.items || []).map((it) => {
+    const opts = [it.size].concat((it.mods || []).length ? [(it.mods || []).join(", ")] : []).filter(Boolean).join(" · ");
+    return `<div class="item"><span class="i-name">${esc(it.drink)}</span><span class="i-qty">×${it.qty || 1}</span><span class="i-opts">${esc(opts)}</span></div>`;
+  }).join("");
+  const identity = member
+    ? `<div class="identity member">${esc(memberName)} ★ member</div>`
+    : `<div class="identity guest">Guest${o.customerName && o.customerName !== "Guest" ? " · " + esc(o.customerName) : ""}</div>`;
+  const chips = [];
+  if (o.freeCoffee) chips.push(`<span class="chip free">FREE COFFEE</span>`);
+  if (o.discountCents > 0 && !o.freeCoffee) {
+    const pct = o.priceCents > 0 ? Math.round((o.discountCents / o.priceCents) * 100) : 0;
+    chips.push(`<span class="chip promo">−${pct}% promo</span>`);
+  } else if (o.discountCents > 0) chips.push(`<span class="chip promo">−${eur(o.discountCents)}</span>`);
+  if (paid) chips.push(`<span class="paidChip">Paid ✓</span>`);
+  const charge = o.chargeCents != null ? o.chargeCents : o.priceCents - (o.discountCents || 0);
 
-  let foot;
-  if (o.status === "ready") {
-    const pct = o.discountCents > 0 && o.priceCents > 0 ? Math.round((o.discountCents / o.priceCents) * 100) : 0;
-    const charge = `<div class="charge"><span>Charge</span><b>${eur(o.chargeCents != null ? o.chargeCents : o.priceCents)}</b></div>`;
-    if (claim === "requested") {
-      const line = o.discountCents > 0
-        ? `<div class="hs-line">−${pct}% ${esc(o.promoTitle || "promo")} → <b>${eur(o.chargeCents != null ? o.chargeCents : o.priceCents - o.discountCents)}</b> <span class="muted">(was ${eur(o.priceCents)})</span></div>`
-        : `<div class="hs-line">Stamps for this order go to their card.</div>`;
-      foot = `${charge}
-        <div class="handshake">
-          <div class="hs-q">Is this <b>${esc(who || "the member")}</b>?</div>${line}
-          <div class="hs-btns">
-            <button class="primary confirmYes" type="button" data-confirm="${esc(o.id)}" data-yes="1">Yes, it's them ✓</button>
-            <button class="secondary confirmNo" type="button" data-confirm="${esc(o.id)}" data-yes="0">Not them</button>
-          </div>
-        </div>`;
-    } else {
-      foot = `${charge}<button class="primary advance" type="button" data-advance="${esc(o.id)}">${btn}</button>`;
-    }
-  } else {
-    foot = `<button class="primary advance" type="button" data-advance="${esc(o.id)}">${btn}</button>`;
-  }
+  const main = o.status === "queued" ? "Start brewing →" : o.status === "brewing" ? "Mark ready →" : paid ? "Handed over ✓" : "Paid ✓ &amp; handed over";
+  const secondary = paid ? "" : `<button class="secondary approve" type="button" data-approve="${esc(o.id)}" title="The customer paid up front">Paid ✓</button>`;
   return `
-    <div class="ticket" data-id="${esc(o.id)}" data-status="${esc(o.status)}" data-claim="${esc(claim)}">
-      <div class="t-top"><span class="t-num">#${o.orderNumber}</span><span class="t-drink">${esc(o.drink)}</span><span class="t-wait ${w.slow ? "slow" : ""}">${w.label}</span></div>
-      <div class="t-who">${esc(o.customerName || "Guest")}</div>
+    <div class="ticket" data-id="${esc(o.id)}" data-status="${esc(o.status)}" data-paid="${paid ? "1" : "0"}">
+      <div class="t-top"><span class="t-num">#${o.orderNumber}</span><span class="t-count">${plural(o.itemCount || (o.items || []).reduce((n, i) => n + (i.qty || 1), 0), "coffee")}</span><span class="t-wait ${w.slow ? "slow" : ""}">${w.label}</span></div>
+      <div class="items">${items}</div>
+      ${identity}
       <div class="chips">${chips.join("")}</div>
-      ${foot}
+      <div class="charge"><span>Charge</span><b>${eur(charge)}</b></div>
+      <div class="actions"><button class="primary advance" type="button" data-advance="${esc(o.id)}">${main}</button>${secondary}</div>
     </div>`;
 }
 
@@ -351,13 +329,13 @@ function renderBoard(d) {
   const t = d.stateTimings || {};
   $("queueMeta").textContent = `${c.queued + c.brewing + c.ready} active · ${c.pickedUp} done · avg prep ${d.avgPrepSecs || t.avgPrepSecs || 0}s`;
 
-  const col = (status, elId, btn) => {
+  const col = (status, elId) => {
     const list = orders.filter((o) => o.status === status).sort((a, b) => a.orderNumber - b.orderNumber);
-    $(elId).innerHTML = list.length ? list.map((o) => ticketHtml(o, btn)).join("") : `<div class="empty">Nothing here</div>`;
+    $(elId).innerHTML = list.length ? list.map(ticketHtml).join("") : `<div class="empty">Nothing here</div>`;
   };
-  col("queued", "colQueued", "Start brewing →");
-  col("brewing", "colBrewing", "Mark ready →");
-  col("ready", "colReady", "Picked up ✓");
+  col("queued", "colQueued");
+  col("brewing", "colBrewing");
+  col("ready", "colReady");
   fresh.forEach((id) => { const el = document.querySelector(`.ticket[data-id="${id}"]`); if (el) el.classList.add("new"); });
   if (fresh.size && $("beepToggle").checked) beep();
 }
@@ -368,49 +346,35 @@ async function poll() {
 }
 
 async function advance(id) {
-  const r = await api(`/api/orders/${id}/advance`, { method: "POST", body: JSON.stringify({ barista: (me && (me.name || me.email)) || "Barista", origin: location.origin }) });
-  if (!r.ok) return toast(r.d.error === "claim_pending" ? "Decide on the member's claim first" : (r.d.error || "Could not move that order"));
-  toast(`#${r.d.order.orderNumber} → ${String(r.d.order.status).replace("_", " ").toUpperCase()}`);
+  const r = await api(`/api/orders/${id}/advance`, { method: "POST", body: "{}" });
+  if (!r.ok) return toast(r.d.error || "Could not move that order");
+  const o = r.d.order;
+  toast(o.status === "picked_up" ? `#${o.orderNumber} handed over · paid ✓` : `#${o.orderNumber} → ${String(o.status).replace("_", " ").toUpperCase()}`);
   lastSig = "";
   await poll();
 }
 
-async function confirmClaim(id, yes) {
-  const r = await api(`/api/orders/${id}/confirm`, { method: "POST", body: JSON.stringify({ confirm: yes }) });
-  if (!r.ok) return toast(r.d.error || "Could not record that");
-  toast(yes ? "★ Confirmed — stamps credited" : "Noted — full price, no stamps");
+// Purchase approved: the one event that credits the stamp and uses up an offer. Later a till screen raises it.
+async function approve(id) {
+  const r = await api(`/api/orders/${id}/approve`, { method: "POST", body: "{}" });
+  if (!r.ok) return toast(r.d.error || "Could not mark that as paid");
+  toast(`#${r.d.order.orderNumber} paid ✓` + (r.d.card ? " · stamp added" : ""));
   lastSig = "";
   await poll();
 }
+
+const walkinQty = () => Math.min(10, Math.max(1, parseInt($("walkinQty").value, 10) || 1));
 
 async function addWalkin() {
   const name = $("walkinName").value.trim();
-  const drink = $("walkinDrink").value;
-  const r = await api("/api/orders", { method: "POST", body: JSON.stringify({ drink, size: "Regular", mods: [], name: name || "Guest" }) });
+  const drink = $("walkinDrink").value, qty = walkinQty();
+  const body = { items: [{ drink, size: "Regular", qty }] };
+  if (name) body.name = name;
+  const r = await api("/api/orders", { method: "POST", body: JSON.stringify(body) });
   if (!r.ok) return toast(r.d.error || "Could not add the order");
-  $("walkinName").value = "";
-  toast(`Added #${r.d.order.orderNumber} · ${drink}`);
+  $("walkinName").value = ""; $("walkinQty").value = 1;
+  toast(`Added #${r.d.order.orderNumber} · ${qty > 1 ? qty + "× " : ""}${drink}`);
   await poll();
-}
-
-async function mintQr() {
-  const drink = $("mintDrink").value, stamps = Number($("mintStamps").value);
-  const r = await api("/api/barista/stamp-qr", { method: "POST", body: JSON.stringify({ drink, stamps, origin: location.origin }) });
-  if (!r.ok) return toast(r.d.error || "Could not mint a QR");
-  $("issuedQrSvg").innerHTML = r.d.qrSvg;
-  $("issuedCode").textContent = r.d.token.code;
-  $("issuedMeta").textContent = `${r.d.token.drink} · +${r.d.token.stamps} stamp(s) · single use`;
-  $("issuedWrap").classList.remove("hidden");
-  toast(`Issued ${r.d.token.code}`);
-}
-
-async function redeem() {
-  const code = $("redeemCode").value.trim();
-  if (!code) return toast("Enter the voucher code");
-  const r = await api("/api/barista/redeem", { method: "POST", body: JSON.stringify({ code }) });
-  if (!r.ok) return toast("Cannot redeem: " + (r.d.error || "unknown code"));
-  $("redeemCode").value = "";
-  toast(`✅ Free coffee redeemed for ${r.d.voucher.customerName}`);
 }
 
 let audio;
@@ -431,14 +395,11 @@ $("signOut").addEventListener("click", signOut);
 $("gateSignOut").addEventListener("click", signOut);
 $("walkinAdd").addEventListener("click", addWalkin);
 $("walkinName").addEventListener("keydown", (e) => { if (e.key === "Enter") addWalkin(); });
-$("counterBtn").addEventListener("click", () => $("counterDrawer").classList.toggle("open"));
-$("counterClose").addEventListener("click", () => $("counterDrawer").classList.remove("open"));
-$("mintBtn").addEventListener("click", mintQr);
-$("redeemBtn").addEventListener("click", redeem);
-$("redeemCode").addEventListener("keydown", (e) => { if (e.key === "Enter") redeem(); });
+$("walkinMinus").addEventListener("click", () => ($("walkinQty").value = Math.max(1, walkinQty() - 1)));
+$("walkinPlus").addEventListener("click", () => ($("walkinQty").value = Math.min(10, walkinQty() + 1)));
 $("board").addEventListener("click", (e) => {
-  const c = e.target.closest("[data-confirm]");
-  if (c) return confirmClaim(c.getAttribute("data-confirm"), c.getAttribute("data-yes") === "1");
+  const p = e.target.closest("[data-approve]");
+  if (p) return approve(p.getAttribute("data-approve"));
   const b = e.target.closest("[data-advance]");
   if (b) advance(b.getAttribute("data-advance"));
 });

@@ -1,5 +1,5 @@
 // Seeds a fresh coffee-stamp shop over its API: an owner, a barista, five members with some
-// confirmed order history. Used by the recorders; run against a host with no state.
+// paid order history, and a fortnight of demo orders for the owner's trends. Used by the recorders; run against a host with no state.
 export const BASE = process.env.COFFEE_URL || "http://127.0.0.1:3092";
 
 export const call = async (method, path, body, token, base = BASE) => {
@@ -30,17 +30,20 @@ export async function seed(base = BASE) {
     members[name] = await login(email, MEMBER_PASSWORD, base);
   }
 
-  // A confirmed order: placed as the member, brewed, confirmed by the barista, handed over.
-  const confirmed = async (who, drink, mods = []) => {
-    const { order } = (await call("POST", "/api/orders", { drink, size: "Regular", mods }, members[who], base)).data;
-    for (let i = 0; i < 2; i++) await call("POST", `/api/orders/${order.id}/advance`, {}, barista, base);
-    await call("POST", `/api/orders/${order.id}/confirm`, { confirm: true }, barista, base);
-    await call("POST", `/api/orders/${order.id}/advance`, {}, barista, base);
+  // A paid order: placed as the member, brewed, handed over (which approves the purchase).
+  const paid = async (who, ...drinks) => {
+    const items = drinks.map((drink) => (typeof drink === "string" ? { drink } : drink));
+    const { order } = (await call("POST", "/api/orders", { items }, members[who], base)).data;
+    for (let i = 0; i < 3; i++) await call("POST", `/api/orders/${order.id}/advance`, {}, barista, base);
   };
-  for (const d of ["Ceremonial Matcha", "Iced Caramel Latte", "Double Espresso"]) await confirmed("Maya", d);
-  await confirmed("Maya", "Oat Flat White", ["Oat milk"]);
-  for (const [who, drink] of [["Noah", "Double Espresso"], ["Lena", "Oat Flat White"], ["Sam", "Iced Caramel Latte"], ["Noah", "Oat Flat White"], ["Lena", "Ceremonial Matcha"]]) {
-    await confirmed(who, drink);
+  await paid("Maya", "Ceremonial Matcha");
+  await paid("Maya", "Iced Caramel Latte", "Double Espresso");
+  await paid("Maya", { drink: "Oat Flat White", mods: ["Oat milk"], qty: 2 });
+  await paid("Maya", "Double Espresso");
+  for (const [who, ...drinks] of [["Noah", "Double Espresso"], ["Lena", "Oat Flat White"], ["Sam", "Iced Caramel Latte"], ["Noah", "Oat Flat White", "Ceremonial Matcha"], ["Lena", "Ceremonial Matcha"]]) {
+    await paid(who, ...drinks);
   }
+  // A fortnight of history for the owner's trends (the shop must run with demo-data = "on").
+  await call("POST", "/api/owner/demo-data", { days: 14 }, owner, base);
   return { owner, barista, members };
 }

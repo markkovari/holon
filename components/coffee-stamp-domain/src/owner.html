@@ -10,8 +10,15 @@
     gate:       #gate #email #password #loginBtn #gateMsg #gateSignOut
                 first run: #setup (details) #setupName #setupEmail #setupPassword #setupBtn
     header:     #roleBadge #baristaLink #signOut
-    tabs:       #tabOverview #tabPromos #tabCustomers #tabStaff   (panels #viewOverview #viewPromos #viewCustomers #viewStaff)
+    tabs:       #tabOverview #tabTrends #tabPromos #tabCustomers #tabStaff
+                (panels #viewOverview #viewTrends #viewPromos #viewCustomers #viewStaff)
     overview:   #kpis (.stat) #funnel #drinks #timings #eventFeed #busMeta
+    trends:     filters  #rangeToday #range7 #range30 (.chip, data-days)   #fDrink (select)
+                         #fItems (.chip data-v: "" 1 2 3+)   #fWho (.chip data-v: all member guest)   #resetFilters
+                metric   #metricOrders #metricCoffees #metricRevenue #metricWait (.chip, data-m)
+                body     #trendSummary (.stat tiles) #hourTitle #hourChart (svg, .bar[data-hour] .bar.peak)
+                         #heatmap (.hm-cell[data-wd][data-hour]) #itemsHist #drinkMix #dayPanel #dayStrip
+                empty    #trendEmpty #trendEmptyMsg #loadDemo #demoNote   #trendRefresh
     promos:     #promoTitle #promoPercent (range) #promoPercentOut #pctMinus #pctPlus #promoDays #createPromo
                 #promoList  .promo[data-id][data-state]  .sendPromo  .endPromo  .promoResult
                 confirm modal: #confirmModal #confirmText #confirmYes #confirmNo
@@ -91,6 +98,48 @@
   .ev-kind.voucher { background: rgba(74,222,128,.18); color: var(--ok); }
   .ev-kind.claim { background: rgba(251,191,36,.18); color: var(--warn); }
   .ev-kind.sent { background: rgba(244,196,122,.22); color: var(--accent-2); }
+  .ev-kind.purchase { background: rgba(74,222,128,.2); color: var(--ok); }
+  .ev-kind.stamp { background: rgba(244,196,122,.22); color: var(--accent-2); }
+  .ev-kind.bound { background: rgba(45,212,191,.18); color: #5eead4; }
+
+  /* trends */
+  .filters { display: flex; flex-wrap: wrap; gap: 14px 26px; align-items: flex-end; }
+  .fgroup { display: flex; flex-direction: column; gap: 6px; }
+  .fgroup > label, .fgroup > .lbl { font-size: 12px; font-weight: 700; color: var(--muted); letter-spacing: .4px; text-transform: uppercase; }
+  .chips { display: inline-flex; gap: 4px; background: var(--card-2); border: 1px solid var(--border); border-radius: 12px; padding: 4px; flex-wrap: wrap; }
+  .chip { border: 0; background: transparent; color: var(--muted); padding: 9px 15px; border-radius: 9px; font-weight: 700; font-size: 14px; font-family: inherit; cursor: pointer; white-space: nowrap; }
+  .chip:hover { color: var(--text); }
+  .chip.on { background: var(--accent); color: #1a120b; }
+  .trend-stats { grid-template-columns: repeat(4, 1fr); }
+  .trend-stats .stat b { font-size: 30px; }
+  @media (max-width: 820px) { .trend-stats { grid-template-columns: repeat(2, 1fr); } }
+  .panel-head { display: flex; align-items: center; justify-content: space-between; gap: 12px 20px; flex-wrap: wrap; margin-bottom: 8px; }
+  .panel-head h2 { margin: 0; }
+  svg.chart { width: 100%; height: auto; display: block; }
+  svg.chart text { font-family: inherit; }
+  svg.chart .grid { stroke: rgba(247,239,232,.09); stroke-width: 1; }
+  svg.chart .axis { fill: var(--muted); font-size: 12.5px; }
+  svg.chart .val { fill: var(--text); font-size: 13px; font-weight: 700; }
+  svg.chart .val.peak { fill: var(--accent-2); font-size: 15px; font-weight: 900; }
+  svg.chart .bar { fill: url(#barGrad); }
+  svg.chart .bar.out { opacity: .5; }
+  svg.chart .bar.peak { fill: url(#peakGrad); stroke: #fff3; stroke-width: 1.5; }
+  svg.chart .closed { fill: rgba(247,239,232,.04); }
+  .hm { display: grid; gap: 3px; align-items: stretch; }
+  .hm-h { font-size: 12px; color: var(--muted); text-align: center; padding: 2px 0 4px; font-variant-numeric: tabular-nums; }
+  .hm-w { font-size: 13px; font-weight: 700; color: var(--muted); display: flex; align-items: center; }
+  .hm-cell { height: 38px; border-radius: 7px; display: flex; align-items: center; justify-content: center; font-size: 13px; font-weight: 700; font-variant-numeric: tabular-nums; background: var(--card-2); color: var(--muted); }
+  .hm.dense .hm-cell { font-size: 11px; }
+  .hm-cell.peak { outline: 2px solid #fff; outline-offset: -1px; }
+  .legend { display: flex; align-items: center; gap: 10px; margin-top: 12px; font-size: 12px; color: var(--muted); }
+  .legend .ramp { width: 200px; height: 10px; border-radius: 99px; background: linear-gradient(90deg, rgba(217,138,60,.08), rgba(217,138,60,1)); }
+  .empty { text-align: center; padding: 34px 20px; }
+  .empty .big { font-size: 40px; margin-bottom: 8px; }
+  .empty p { margin: 0 auto 16px; max-width: 520px; color: var(--muted); font-size: 15px; line-height: 1.5; }
+  .hist-row { display: grid; grid-template-columns: 96px 1fr 92px; gap: 12px; align-items: center; margin-bottom: 10px; font-size: 14px; }
+  .hist-row .bar-track { height: 16px; }
+  .hist-row .n { text-align: right; font-variant-numeric: tabular-nums; }
+  .hist-row .n b { color: var(--accent-2); }
 
   /* promos */
   .pct-ctl { display: flex; align-items: center; gap: 10px; }
@@ -164,6 +213,7 @@
 
   <nav class="tabs">
     <button id="tabOverview" class="active" type="button" data-tab="Overview">Overview</button>
+    <button id="tabTrends" type="button" data-tab="Trends">Trends</button>
     <button id="tabPromos" type="button" data-tab="Promos">Promos</button>
     <button id="tabCustomers" type="button" data-tab="Customers">Customers</button>
     <button id="tabStaff" type="button" data-tab="Staff">Staff</button>
@@ -186,6 +236,81 @@
         <span class="muted" id="busMeta"></span>
       </div>
       <div id="eventFeed" class="event-list"></div>
+    </div>
+  </section>
+
+  <!-- TRENDS -->
+  <section id="viewTrends" class="hidden">
+    <div class="panel">
+      <div class="filters">
+        <div class="fgroup"><span class="lbl">Range</span>
+          <div class="chips" role="group" aria-label="Range">
+            <button id="rangeToday" class="chip" type="button" data-days="1" aria-pressed="false">Today</button>
+            <button id="range7" class="chip on" type="button" data-days="7" aria-pressed="true">7 days</button>
+            <button id="range30" class="chip" type="button" data-days="30" aria-pressed="false">30 days</button>
+          </div>
+        </div>
+        <div class="fgroup"><label for="fDrink">Coffee</label>
+          <select id="fDrink"><option value="">All coffees</option></select>
+        </div>
+        <div class="fgroup"><span class="lbl">Coffees per order</span>
+          <div id="fItems" class="chips" role="group" aria-label="Coffees per order">
+            <button class="chip on" type="button" data-v="" aria-pressed="true">Any</button>
+            <button class="chip" type="button" data-v="1" aria-pressed="false">1</button>
+            <button class="chip" type="button" data-v="2" aria-pressed="false">2</button>
+            <button class="chip" type="button" data-v="3+" aria-pressed="false">3+</button>
+          </div>
+        </div>
+        <div class="fgroup"><span class="lbl">Customers</span>
+          <div id="fWho" class="chips" role="group" aria-label="Customers">
+            <button class="chip on" type="button" data-v="all" aria-pressed="true">Everyone</button>
+            <button class="chip" type="button" data-v="member" aria-pressed="false">Members</button>
+            <button class="chip" type="button" data-v="guest" aria-pressed="false">Guests</button>
+          </div>
+        </div>
+        <div class="fgroup" style="margin-left:auto"><span class="lbl">&nbsp;</span>
+          <div class="row" style="gap:8px">
+            <button id="resetFilters" class="secondary" type="button">Reset</button>
+            <button id="trendRefresh" class="secondary" type="button">Refresh</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div id="trendEmpty" class="panel empty hidden">
+      <div class="big">📊</div>
+      <p id="trendEmptyMsg">No orders yet.</p>
+      <button id="loadDemo" class="primary hidden" type="button">Load demo history</button>
+      <div id="demoNote" class="muted hidden" style="margin-top:12px"></div>
+    </div>
+
+    <div id="trendBody" class="hidden">
+      <div class="panel"><h2>At a glance</h2><div id="trendSummary" class="stats trend-stats"></div></div>
+
+      <div class="panel">
+        <div class="panel-head">
+          <h2 id="hourTitle">Orders by hour, opening to closing</h2>
+          <div id="hourMetric" class="chips" role="group" aria-label="Metric">
+            <button id="metricOrders" class="chip on" type="button" data-m="orders" aria-pressed="true">Orders</button>
+            <button id="metricCoffees" class="chip" type="button" data-m="coffees" aria-pressed="false">Coffees</button>
+            <button id="metricRevenue" class="chip" type="button" data-m="revenue" aria-pressed="false">Revenue</button>
+            <button id="metricWait" class="chip" type="button" data-m="wait" aria-pressed="false">Avg wait</button>
+          </div>
+        </div>
+        <div id="hourChart"></div>
+      </div>
+
+      <div class="panel">
+        <h2>Busy times: weekday × hour</h2>
+        <div id="heatmap"></div>
+      </div>
+
+      <div class="grid-2">
+        <div class="panel"><h2>Coffees per order</h2><div id="itemsHist"></div></div>
+        <div class="panel"><h2>What people order</h2><div id="drinkMix"></div></div>
+      </div>
+
+      <div id="dayPanel" class="panel hidden"><h2>Orders per day</h2><div id="dayStrip"></div></div>
     </div>
   </section>
 
@@ -267,6 +392,13 @@ let pollTimer = null;
 let customers = [];
 let promoResults = {};   // promo id -> sentence shown under the promo after sending
 let activeTab = "Overview";
+const TREND_DEFAULT = { days: 7, drink: "", items: "", who: "all" };
+let trendF = Object.assign({}, TREND_DEFAULT);
+let trendMetric = "orders";
+let lastTrend = null;      // the last /api/analytics/trends answer, so a metric switch needs no fetch
+let lastTrendAt = 0;
+let demoAllowed = true;
+let menuLoaded = false;
 const $ = (id) => document.getElementById(id);
 const esc = (s) => String(s == null ? "" : s).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const money = (c) => (Number(c || 0) / 100).toFixed(2);
@@ -324,7 +456,7 @@ async function enter() {
   $("roleBadge").textContent = "OWNER";
   await refreshActive();
   clearInterval(pollTimer);
-  pollTimer = setInterval(() => refreshActive().catch(() => {}), 10000);
+  pollTimer = setInterval(() => refreshActive(false).catch(() => {}), 10000);
 }
 
 async function login() {
@@ -360,15 +492,17 @@ async function setupShop() {
 
 function switchTab(name) {
   activeTab = name;
-  ["Overview", "Promos", "Customers", "Staff"].forEach((t) => {
+  ["Overview", "Trends", "Promos", "Customers", "Staff"].forEach((t) => {
     $("view" + t).classList.toggle("hidden", t !== name);
     $("tab" + t).classList.toggle("active", t === name);
   });
-  refreshActive().catch(() => {});
+  refreshActive(true).catch(() => {});
 }
 
-function refreshActive() {
+// `force` is false only for the background poll: trends are heavier, so they refresh every 30 s.
+function refreshActive(force = true) {
   if (activeTab === "Overview") return loadOverview();
+  if (activeTab === "Trends") return !force && Date.now() - lastTrendAt < 29000 ? Promise.resolve() : loadTrends();
   if (activeTab === "Promos") return loadPromos();
   if (activeTab === "Customers") return loadCustomers();
   return loadStaff();
@@ -420,9 +554,255 @@ async function loadOverview() {
   const evs = e.events || [];
   $("eventFeed").innerHTML = evs.length ? evs.map((ev) => {
     const kind = String(ev.kind || "");
-    const cls = kind.startsWith("order.") ? "order" : kind.startsWith("voucher.") ? "voucher" : kind.startsWith("promo.") ? "sent" : kind.startsWith("claim.") ? "claim" : "";
+    const cls = kind === "order.bound" ? "bound" : kind.startsWith("order.") ? "order" : kind.startsWith("voucher.") ? "voucher"
+      : kind.startsWith("promo.") ? "sent" : kind.startsWith("purchase.") ? "purchase" : kind.startsWith("stamp.") ? "stamp"
+      : kind.startsWith("claim.") ? "claim" : "";
     return `<div class="ev-row"><span class="ev-kind ${cls}">${esc(kind)}</span><span>${esc(ev.summary)}</span></div>`;
   }).join("") : `<span class="muted">No domain events published yet.</span>`;
+}
+
+/* ---------- trends ---------- */
+const pad2 = (n) => String(n).padStart(2, "0");
+const hourRange = (h) => `${pad2(h)}:00–${pad2((h + 1) % 24)}:00`;
+const mmss = (secs) => { const s = Math.max(0, Math.round(num(secs))); return `${Math.floor(s / 60)}:${pad2(s % 60)}`; };
+const euro = (c) => "€" + money(c);
+const plural = (n, one, many) => `${n} ${n === 1 ? one : many || one + "s"}`;
+
+const METRICS = {
+  orders:  { title: "Orders by hour",        val: (h) => num(h.orders),         fmt: (v) => String(Math.round(v)), int: true },
+  coffees: { title: "Coffees by hour",       val: (h) => num(h.coffees),        fmt: (v) => String(Math.round(v)), int: true },
+  revenue: { title: "Revenue by hour",       val: (h) => num(h.revenueCents) / 100, fmt: (v) => "€" + (v >= 100 ? Math.round(v) : v.toFixed(1).replace(/\.0$/, "")), axis: (v) => "€" + Math.round(v) },
+  wait:    { title: "Average wait by hour",  val: (h) => num(h.avgWaitSecs),    fmt: (v) => mmss(v), axis: (v) => mmss(v), steps: [15, 30, 60, 120, 180, 300, 600, 900] },
+};
+
+// `whole`: counts never get fractional gridlines (a max of 1 would otherwise label 0.25 steps as 0 0 1 1 1).
+function niceScale(max, steps, whole) {
+  if (!(max > 0)) return { top: 4, step: 1 };
+  let step;
+  if (steps) step = steps.find((s) => max / s <= 4) || steps[steps.length - 1];
+  else {
+    const raw = max / 4, mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    step = [1, 2, 2.5, 5, 10].map((m) => m * mag).find((s) => s >= raw) || 10 * mag;
+    if (whole) step = Math.max(1, Math.ceil(step));
+  }
+  return { top: Math.ceil(max / step) * step, step };
+}
+
+function setOn(group, pred) {
+  group.querySelectorAll(".chip").forEach((c) => { const on = pred(c); c.classList.toggle("on", on); c.setAttribute("aria-pressed", String(on)); });
+}
+
+function syncFilterUi() {
+  setOn($("rangeToday").parentNode, (c) => Number(c.dataset.days) === trendF.days);
+  setOn($("fItems"), (c) => c.dataset.v === trendF.items);
+  setOn($("fWho"), (c) => c.dataset.v === trendF.who);
+  $("fDrink").value = trendF.drink;
+  setOn($("hourMetric"), (c) => c.dataset.m === trendMetric);
+}
+
+async function loadMenuDrinks() {
+  if (menuLoaded) return;
+  let names = ["Oat Flat White", "Double Espresso", "Iced Caramel Latte", "Pour-Over Single Origin", "Ceremonial Matcha"];
+  try {
+    const r = await fetch("/api/menu");
+    const d = await r.json();
+    if (r.ok && d.drinks && d.drinks.length) names = d.drinks.map((x) => x.name);
+  } catch (_) {}
+  const sel = $("fDrink");
+  sel.innerHTML = `<option value="">All coffees</option>` + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  sel.value = trendF.drink;
+  menuLoaded = true;
+}
+
+function trendQuery() {
+  const q = new URLSearchParams({ days: String(trendF.days) });
+  if (trendF.drink) q.set("drink", trendF.drink);
+  if (trendF.items) q.set("items", trendF.items);
+  if (trendF.who && trendF.who !== "all") q.set("who", trendF.who);
+  return q.toString();
+}
+
+const isDefaultFilters = () => trendF.days === TREND_DEFAULT.days && !trendF.drink && !trendF.items && trendF.who === "all";
+
+async function loadTrends() {
+  await loadMenuDrinks();
+  syncFilterUi();
+  const r = await api("/api/analytics/trends?" + trendQuery());
+  lastTrendAt = Date.now();
+  if (!r.ok) {
+    lastTrend = null;
+    $("trendBody").classList.add("hidden");
+    $("trendEmpty").classList.remove("hidden");
+    $("trendEmptyMsg").textContent = r.status === 403 ? "Trends are for owners only." : "Could not load the trends. Try Refresh.";
+    $("loadDemo").classList.add("hidden");
+    return;
+  }
+  lastTrend = r.d;
+  renderTrends();
+}
+
+function renderTrends() {
+  const d = lastTrend || {};
+  const sum = d.summary || {};
+  if (!num(sum.orders)) {
+    $("trendBody").classList.add("hidden");
+    $("trendEmpty").classList.remove("hidden");
+    const fresh = isDefaultFilters();
+    $("trendEmptyMsg").textContent = fresh
+      ? "No orders in the last 7 days yet. Once customers order, you will see when the shop is busiest and what people choose."
+      : "No orders match these filters. Try a wider range or fewer filters.";
+    $("loadDemo").classList.toggle("hidden", !(fresh && demoAllowed));
+    $("demoNote").classList.toggle("hidden", demoAllowed);
+    if (!demoAllowed) $("demoNote").textContent = "Demo history is switched off on this shop.";
+    return;
+  }
+  $("trendEmpty").classList.add("hidden");
+  $("trendBody").classList.remove("hidden");
+  renderSummary(sum);
+  renderHourChart(d);
+  renderHeatmap(d.heatmap || {});
+  renderItemsHist(d.itemsPerOrder || [], num(sum.orders));
+  renderDrinkMix(d.drinkMix || []);
+  renderDays(d.byDay || []);
+}
+
+function renderSummary(s) {
+  const share = num(s.memberShare) > 1 ? num(s.memberShare) : num(s.memberShare) * 100;
+  const peak = s.peakHour == null ? "—" : hourRange(num(s.peakHour));
+  const tiles = [
+    [num(s.orders), "Orders"],
+    [num(s.coffees), "Coffees"],
+    [num(s.avgCoffeesPerOrder).toFixed(1), "Avg coffees per order"],
+    [euro(s.revenueCents), "Revenue"],
+    [peak, "Peak hour"],
+    [esc(s.busiestWeekday || "—"), "Busiest day"],
+    [Math.round(share) + "%", "Member share"],
+    [s.avgWaitSecs == null ? "—" : mmss(s.avgWaitSecs), "Avg wait"],
+  ];
+  $("trendSummary").innerHTML = tiles.map(([v, l]) => `<div class="stat"><b>${v}</b><span>${l}</span></div>`).join("");
+}
+
+function renderHourChart(d) {
+  const m = METRICS[trendMetric];
+  const hours = d.byHour || [];
+  $("hourTitle").textContent = `${m.title}, opening to closing`;
+  if (!hours.length) return ($("hourChart").innerHTML = `<div class="muted">No hours to show.</div>`);
+  const W = 1000, H = 372, L = 58, R = 14, T = 26, B = 52, pw = W - L - R, ph = H - T - B;
+  const vals = hours.map(m.val);
+  const max = Math.max(...vals);
+  const sc = niceScale(max, m.steps, m.int);
+  const slot = pw / hours.length, bw = Math.min(64, slot * 0.66);
+  const y = (v) => T + ph - (v / sc.top) * ph;
+  const open = d.openHour == null ? -1 : num(d.openHour), close = d.closeHour == null ? 99 : num(d.closeHour);
+  const peakIdx = max > 0 ? vals.indexOf(max) : -1;
+  let out = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(m.title)}, one bar per hour">
+    <defs>
+      <linearGradient id="barGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#e29a4f"/><stop offset="1" stop-color="#a8651f"/></linearGradient>
+      <linearGradient id="peakGrad" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#ffe2a8"/><stop offset="1" stop-color="#f4c47a"/></linearGradient>
+    </defs>`;
+  for (let v = 0; v <= sc.top + 1e-9; v += sc.step) {
+    const yy = y(v);
+    out += `<line class="grid" x1="${L}" x2="${W - R}" y1="${yy}" y2="${yy}"/><text class="axis" x="${L - 8}" y="${yy + 4}" text-anchor="end">${(m.axis || m.fmt)(v)}</text>`;
+  }
+  hours.forEach((h, i) => {
+    const hr = num(h.hour), x = L + i * slot + (slot - bw) / 2, v = vals[i], yy = y(v);
+    const closed = hr < open || hr >= close;
+    if (closed) out += `<rect class="closed" x="${L + i * slot}" y="${T}" width="${slot}" height="${ph}"/>`;
+    const tip = `${hourRange(hr)}: ${plural(num(h.orders), "order")}, ${plural(num(h.coffees), "coffee")}, ${euro(h.revenueCents)}${h.avgWaitSecs == null ? "" : ", wait " + mmss(h.avgWaitSecs)}`;
+    if (v > 0) {
+      out += `<rect class="bar${i === peakIdx ? " peak" : ""}${closed ? " out" : ""}" data-hour="${hr}" x="${x}" y="${yy}" width="${bw}" height="${T + ph - yy}" rx="5"><title>${esc(tip)}</title></rect>`;
+      out += `<text class="val${i === peakIdx ? " peak" : ""}" x="${x + bw / 2}" y="${yy - 7}" text-anchor="middle">${m.fmt(v)}</text>`;
+    }
+    out += `<text class="axis" x="${x + bw / 2}" y="${H - B + 20}" text-anchor="middle" style="${i === peakIdx ? "fill:#f4c47a;font-weight:800" : ""}">${pad2(hr)}</text>`;
+  });
+  out += `<text class="axis" x="${L + pw / 2}" y="${H - 6}" text-anchor="middle">hour of day${open >= 0 ? ` · open ${pad2(open)}:00–${pad2(close)}:00` : ""}</text></svg>`;
+  $("hourChart").innerHTML = out;
+}
+
+function renderHeatmap(hm) {
+  const hrs = hm.hours || [], wds = hm.weekdays || [], cells = hm.cells || [];
+  if (!hrs.length || !wds.length) return ($("heatmap").innerHTML = `<div class="muted">No data.</div>`);
+  let max = 0, peak = [-1, -1];
+  cells.forEach((row, wi) => row.forEach((v, hi) => { if (num(v) > max) { max = num(v); peak = [wi, hi]; } }));
+  const dense = hrs.length > 14;
+  let html = `<div class="hm${dense ? " dense" : ""}" style="grid-template-columns:48px repeat(${hrs.length}, minmax(0,1fr))"><div></div>`;
+  html += hrs.map((h) => `<div class="hm-h">${pad2(num(h))}</div>`).join("");
+  wds.forEach((wd, wi) => {
+    html += `<div class="hm-w">${esc(wd)}</div>`;
+    hrs.forEach((h, hi) => {
+      const v = num((cells[wi] || [])[hi]);
+      const t = max ? v / max : 0;
+      const bg = v ? `background:rgba(217,138,60,${(0.1 + 0.9 * t).toFixed(2)});color:${t > 0.55 ? "#1a120b" : "var(--text)"}` : "";
+      const isPeak = wi === peak[0] && hi === peak[1] && v > 0;
+      html += `<div class="hm-cell${isPeak ? " peak" : ""}" data-wd="${esc(wd)}" data-hour="${num(h)}" style="${bg}" title="${esc(wd)} ${hourRange(num(h))}: ${plural(v, "order")}">${v || ""}</div>`;
+    });
+  });
+  html += `</div><div class="legend"><span>fewer orders</span><span class="ramp"></span><span>more (busiest slot: ${max})</span></div>`;
+  $("heatmap").innerHTML = html;
+}
+
+function histRows(el, rows, label, valueKey, total, unit) {
+  if (!rows.length) return (el.innerHTML = `<div class="muted">No data.</div>`);
+  const max = Math.max(1, ...rows.map((r) => num(r[valueKey])));
+  el.innerHTML = rows.map((r) => {
+    const v = num(r[valueKey]);
+    return `<div class="hist-row"><span>${label(r)}</span>
+      <div class="bar-track"><div class="bar-fill" style="width:${Math.round((v / max) * 100)}%"></div></div>
+      <span class="n"><b>${v}</b> <span class="muted">${total ? Math.round((v / total) * 100) + "%" : ""}</span></span></div>`;
+  }).join("");
+}
+
+function renderItemsHist(rows, orders) {
+  histRows($("itemsHist"), rows, (r) => plural(num(r.items), "coffee"), "orders", orders);
+}
+
+function renderDrinkMix(rows) {
+  const total = rows.reduce((a, r) => a + num(r.coffees), 0);
+  histRows($("drinkMix"), rows, (r) => esc(r.drink), "coffees", total);
+  $("drinkMix").querySelectorAll(".hist-row").forEach((r) => (r.style.gridTemplateColumns = "200px 1fr 92px"));
+}
+
+function renderDays(days) {
+  const show = trendF.days > 1 && days.length > 1;
+  $("dayPanel").classList.toggle("hidden", !show);
+  if (!show) return;
+  const W = 1000, H = 190, L = 12, R = 12, T = 22, B = 38, pw = W - L - R, ph = H - T - B;
+  const max = Math.max(1, ...days.map((x) => num(x.orders)));
+  const slot = pw / days.length, bw = Math.min(46, slot * 0.7);
+  const every = days.length > 16 ? Math.ceil(days.length / 15) : 1;
+  let out = `<svg class="chart" viewBox="0 0 ${W} ${H}" role="img" aria-label="Orders per day">
+    <line class="grid" x1="${L}" x2="${W - R}" y1="${T + ph}" y2="${T + ph}"/>`;
+  days.forEach((dy, i) => {
+    const v = num(dy.orders), h = (v / max) * ph, x = L + i * slot + (slot - bw) / 2;
+    const dt = new Date(String(dy.date) + "T12:00:00");
+    const lbl = isNaN(dt) ? String(dy.date).slice(5) : dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric" });
+    out += `<rect class="bar" x="${x}" y="${T + ph - h}" width="${bw}" height="${h}" rx="4"><title>${esc(dy.date)}: ${plural(v, "order")}, ${euro(dy.revenueCents)}</title></rect>`;
+    if (v) out += `<text class="val" x="${x + bw / 2}" y="${T + ph - h - 6}" text-anchor="middle">${v}</text>`;
+    if (i % every === 0) out += `<text class="axis" x="${x + bw / 2}" y="${H - 14}" text-anchor="middle">${esc(lbl)}</text>`;
+  });
+  $("dayStrip").innerHTML = out + `</svg>`;
+}
+
+async function loadDemo() {
+  $("loadDemo").disabled = true;
+  try {
+    const r = await api("/api/owner/demo-data", { method: "POST", body: JSON.stringify({ days: 14 }) });
+    if (r.status === 403) {
+      demoAllowed = false;
+      $("loadDemo").classList.add("hidden");
+      $("demoNote").textContent = "Demo history is switched off on this shop.";
+      $("demoNote").classList.remove("hidden");
+      return;
+    }
+    if (!r.ok) return toast(r.d.error || "Could not load the demo history");
+    toast(`Added ${num(r.d.orders)} demo orders`);
+    await loadTrends();
+  } finally { $("loadDemo").disabled = false; }
+}
+
+function setFilter(patch) {
+  Object.assign(trendF, patch);
+  loadTrends().catch(() => {});
 }
 
 /* ---------- promos ---------- */
@@ -555,6 +935,20 @@ $("promoList").addEventListener("click", (e) => {
   const s = e.target.closest(".sendPromo"), d = e.target.closest(".endPromo");
   if (s) sendPromo(s.dataset.id); else if (d) endPromo(d.dataset.id);
 });
+$("rangeToday").parentNode.addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (c) setFilter({ days: Number(c.dataset.days) }); });
+$("fItems").addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (c) setFilter({ items: c.dataset.v }); });
+$("fWho").addEventListener("click", (e) => { const c = e.target.closest(".chip"); if (c) setFilter({ who: c.dataset.v }); });
+$("fDrink").addEventListener("change", () => setFilter({ drink: $("fDrink").value }));
+$("hourMetric").addEventListener("click", (e) => {
+  const c = e.target.closest(".chip");
+  if (!c || !lastTrend) return;
+  trendMetric = c.dataset.m;
+  setOn($("hourMetric"), (x) => x.dataset.m === trendMetric);
+  renderHourChart(lastTrend);
+});
+$("resetFilters").addEventListener("click", () => setFilter(Object.assign({}, TREND_DEFAULT)));
+$("trendRefresh").addEventListener("click", () => loadTrends().catch(() => {}));
+$("loadDemo").addEventListener("click", loadDemo);
 $("customerSearch").addEventListener("input", renderCustomers);
 $("addStaff").addEventListener("click", addStaff);
 $("staffRole").addEventListener("change", () => { $("addStaff").textContent = $("staffRole").value === "owner" ? "Add owner" : "Add barista"; });

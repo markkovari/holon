@@ -6,9 +6,10 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::logic::{
-    charge_cents, credit_stamps, decide_claim, discount_cents, pairing_status, promo_state,
-    promo_usable, quote, request_claim, top_role, InboxMessage, Pairing, Promo, DRINKS, MODS,
-    PAIR_TTL_SECS, SIZES,
+    advance_order, apply_redeem, charge_cents, credit_stamps, date_string, discount_cents,
+    free_coffee_cents, pairing_status, price_items, promo_state, promo_usable, release_benefits,
+    summary, top_role, trends, Audience, InboxMessage, ItemRequest, ItemsFilter, OrderError,
+    Pairing, Promo, TrendFilter, BIND_TTL_SECS, DRINKS, MODS, SIGNIN_TTL_SECS, SIZES,
 };
 
 pub const TENANT: &str = "coffee";
@@ -87,14 +88,10 @@ fn find_one<T: DeserializeOwned>(
 }
 
 fn list_all<T: DeserializeOwned>(collection: &str) -> Vec<(String, u64, T)> {
-    records::list_records(collection, 0, "")
-        .map(|p| {
-            p.entries
-                .into_iter()
-                .filter_map(|e| Some((e.id, e.revision, serde_json::from_str::<T>(&e.data).ok()?)))
-                .collect()
-        })
-        .unwrap_or_default()
+    list_collection(collection)
+        .into_iter()
+        .filter_map(|e| Some((e.id, e.revision, serde_json::from_str::<T>(&e.data).ok()?)))
+        .collect()
 }
 
 fn user_of(subject: &str) -> Option<User> {
@@ -298,7 +295,11 @@ pub fn list_staff(request: &Request) -> Reply {
     json_ok(200, json!({ "staff": staff }))
 }
 
-// --- kiosk QR sign-in -----------------------------------------------------------------------
+// --- kiosk pairing --------------------------------------------------------------------------
+//
+// One mechanism, two kinds. A `signin` pairing lets a phone sign the kiosk in as the customer.
+// An `order` pairing is the QR on a guest order's screen: the phone binds that order to the
+// account (stamps only). Both are one-time and short-lived.
 
 /// The request's own host; the component cannot see the port it is served on.
 fn host_origin(request: &Request) -> String {
@@ -323,6 +324,36 @@ fn public_origin(host_fallback: String, kiosk_says: Option<&str>) -> String {
     }
 }
 
+fn bind_ttl() -> i64 {
+    config_num("bind-window-secs", BIND_TTL_SECS, |n| (10..=900).contains(n))
+}
+
+fn new_pairing(kind: &str, ttl: i64, order_id: Option<String>) -> Result<Pairing, Reply> {
+    let now = now_secs();
+    let pairing = Pairing {
+        id: ids::ulid(),
+        created_at: now,
+        expires_at: now + ttl,
+        status: "pending".into(),
+        kind: kind.to_string(),
+        order_id,
+        subject: None,
+        name: None,
+    };
+    records::create(PAIRINGS, &serde_json::to_string(&pairing).unwrap_or_default(), &["id".into()])
+        .map_err(|e| json_err(500, &format!("store error: {e:?}")))?;
+    Ok(pairing)
+}
+
+fn pairing_json(p: &Pairing, origin: &str) -> Value {
+    let phone_url = format!("{origin}/m/{}", p.id);
+    let qr_svg = qr::svg(&phone_url, qr::Ecc::Medium, 2).unwrap_or_default();
+    json!({
+        "id": p.id, "expiresAt": p.expires_at, "ttlSecs": p.expires_at - p.created_at,
+        "phoneUrl": phone_url, "qrSvg": qr_svg,
+    })
+}
+
 #[derive(Deserialize, Default)]
 struct PairStart {
     #[serde(default)]
@@ -332,42 +363,36 @@ struct PairStart {
 pub async fn pair_start(request: Request) -> Reply {
     let host = host_origin(&request);
     let said: PairStart = parse_json(request).await.unwrap_or_default();
-    let now = now_secs();
-    let pairing = Pairing {
-        id: ids::ulid(),
-        created_at: now,
-        expires_at: now + PAIR_TTL_SECS,
-        status: "pending".into(),
-        subject: None,
-        name: None,
+    let pairing = match new_pairing("signin", SIGNIN_TTL_SECS, None) {
+        Ok(p) => p,
+        Err(r) => return r,
     };
-    if let Err(e) = records::create(
-        PAIRINGS,
-        &serde_json::to_string(&pairing).unwrap_or_default(),
-        &["id".into()],
-    ) {
-        return json_err(500, &format!("store error: {e:?}"));
-    }
-    let phone_url = format!("{}/m/{}", public_origin(host, said.origin.as_deref()), pairing.id);
-    let qr_svg = qr::svg(&phone_url, qr::Ecc::Medium, 2).unwrap_or_default();
-    json_ok(
-        201,
-        json!({
-            "id": pairing.id, "expiresAt": pairing.expires_at, "ttlSecs": PAIR_TTL_SECS,
-            "phoneUrl": phone_url, "qrSvg": qr_svg,
-        }),
-    )
+    json_ok(201, pairing_json(&pairing, &public_origin(host, said.origin.as_deref())))
 }
 
-/// The kiosk polls this. The one poll that sees `approved` takes the session; the update is
-/// revision-checked, so two kiosks (or a replay) cannot both get it.
+/// The kiosk polls this; the phone page reads it too. A sign-in session is handed over exactly
+/// once: the poll that sees `approved` takes it, and the update is revision-checked, so two
+/// kiosks (or a replay) cannot both get it.
 pub fn pair_poll(id: &str) -> Reply {
     let Some((rec, rev, mut p)) = find_one::<Pairing>(PAIRINGS, "id", id) else {
         return json_err(404, "unknown_code");
     };
     let status = pairing_status(&p, now_secs()).to_string();
+    if p.kind == "order" {
+        let order = p.order_id.as_deref().and_then(find_order_record).map(|(_, _, o)| o);
+        return json_ok(
+            200,
+            json!({
+                "status": status, "kind": "order", "name": p.name,
+                "order": order.map(|o| json!({
+                    "orderNumber": o.order_number, "summary": summary(&o.items),
+                    "chargeCents": charge_cents(&o), "paid": o.purchase_approved_at.is_some(),
+                })),
+            }),
+        );
+    }
     if status != "approved" {
-        return json_ok(200, json!({ "status": status }));
+        return json_ok(200, json!({ "status": status, "kind": "signin" }));
     }
     let Some(subject) = p.subject.clone() else {
         return json_err(500, "approved_without_account");
@@ -375,7 +400,7 @@ pub fn pair_poll(id: &str) -> Reply {
     p.status = "consumed".into();
     if records::update(PAIRINGS, &rec, &serde_json::to_string(&p).unwrap_or_default(), rev).is_err()
     {
-        return json_ok(200, json!({ "status": "consumed" }));
+        return json_ok(200, json!({ "status": "consumed", "kind": "signin" }));
     }
     let roles = rbac::roles_for(TENANT, &subject).unwrap_or_default();
     let principal = Principal {
@@ -389,7 +414,7 @@ pub fn pair_poll(id: &str) -> Reply {
         Ok(tp) => json_ok(
             200,
             json!({
-                "status": "approved", "name": p.name,
+                "status": "approved", "kind": "signin", "name": p.name,
                 "access_token": tp.access_token, "refresh_token": tp.refresh_token,
             }),
         ),
@@ -402,7 +427,9 @@ struct Approve {
     approve: bool,
 }
 
-/// "It was me" from the customer's own phone. Only a customer account can sign a kiosk in.
+/// "It was me" from the customer's own phone. Only a customer account can sign a kiosk in or bind
+/// an order. Binding gives stamps only (the price never changes after the order) and works only
+/// on a guest order that is not paid yet.
 pub async fn pair_approve(request: Request, id: &str) -> Reply {
     let w = match who(&request) {
         Ok(w) if w.role == "customer" => w,
@@ -419,12 +446,111 @@ pub async fn pair_approve(request: Request, id: &str) -> Reply {
     if pairing_status(&p, now_secs()) != "pending" {
         return json_err(410, "code_expired");
     }
+    let name = user_of(&w.principal.subject).map(|u| u.name);
+    if p.kind == "order" && a.approve {
+        let Some((orec, orev, mut order)) = p.order_id.as_deref().and_then(find_order_record)
+        else {
+            return json_err(404, "order_not_found");
+        };
+        if order.purchase_approved_at.is_some() {
+            return json_err(409, "order_already_paid");
+        }
+        if order.card_id.is_some() {
+            return json_err(409, "order_already_bound");
+        }
+        let (_, _, card) = match my_card(&w) {
+            Ok(c) => c,
+            Err(r) => return r,
+        };
+        order.card_id = Some(card.id.clone());
+        order.customer_name = card.customer_name.clone();
+        order.bound_to = Some(card.customer_name.clone());
+        if records::update(
+            "orders",
+            &orec,
+            &serde_json::to_string(&order).unwrap_or_default(),
+            orev,
+        )
+        .is_err()
+        {
+            return json_err(409, "order_concurrent_update");
+        }
+        emit_event(
+            "order.bound",
+            &card.id,
+            format!("Order #{} bound to {}", order.order_number, card.customer_name),
+            vec![
+                ("order_number", order.order_number.to_string()),
+                ("customer", card.customer_name),
+            ],
+        );
+    }
     p.status = if a.approve { "approved" } else { "denied" }.into();
     p.subject = Some(w.principal.subject.clone());
-    p.name = user_of(&w.principal.subject).map(|u| u.name);
+    p.name = name.clone();
     if records::update(PAIRINGS, &rec, &serde_json::to_string(&p).unwrap_or_default(), rev).is_err()
     {
         return json_err(409, "code_already_used");
+    }
+    json_ok(200, json!({ "ok": true, "kind": p.kind, "boundTo": name }))
+}
+
+/// "Not you?" on the kiosk: the order goes back to a guest (an offer and a free coffee need an
+/// identified customer, so they are dropped and the charge is the full price) and gets a fresh
+/// QR. The pairing id is the kiosk's capability: only the screen that placed the order has it.
+pub fn pair_reset(id: &str) -> Reply {
+    let Some((rec, rev, mut p)) = find_one::<Pairing>(PAIRINGS, "id", id) else {
+        return json_err(404, "unknown_code");
+    };
+    if p.kind != "order" {
+        return json_err(400, "not_an_order_code");
+    }
+    let Some((orec, orev, mut order)) = p.order_id.as_deref().and_then(find_order_record) else {
+        return json_err(404, "order_not_found");
+    };
+    if order.purchase_approved_at.is_some() {
+        return json_err(409, "order_already_paid");
+    }
+    if p.status == "closed" {
+        return json_err(410, "screen_closed");
+    }
+    release_benefits(&mut order);
+    let fresh = match new_pairing("order", bind_ttl(), Some(order.id.clone())) {
+        Ok(f) => f,
+        Err(r) => return r,
+    };
+    order.bind_id = Some(fresh.id.clone());
+    if records::update("orders", &orec, &serde_json::to_string(&order).unwrap_or_default(), orev)
+        .is_err()
+    {
+        return json_err(409, "order_concurrent_update");
+    }
+    p.status = "closed".into();
+    let _ = records::update(PAIRINGS, &rec, &serde_json::to_string(&p).unwrap_or_default(), rev);
+    emit_event(
+        "order.released",
+        &order.customer_name,
+        format!("Order #{} released to a guest", order.order_number),
+        vec![("order_number", order.order_number.to_string())],
+    );
+    json_ok(
+        200,
+        json!({ "bind": pairing_json(&fresh, &public_origin(String::new(), None)), "order": order_view(&order) }),
+    )
+}
+
+/// The kiosk's order screen closed: the binding is frozen. Only a pending code needs closing.
+pub fn pair_close(id: &str) -> Reply {
+    if let Some((rec, rev, mut p)) = find_one::<Pairing>(PAIRINGS, "id", id) {
+        if p.status == "pending" {
+            p.status = "closed".into();
+            let _ = records::update(
+                PAIRINGS,
+                &rec,
+                &serde_json::to_string(&p).unwrap_or_default(),
+                rev,
+            );
+        }
     }
     json_ok(200, json!({ "ok": true }))
 }
@@ -450,38 +576,49 @@ pub fn menu() -> Reply {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OrderReq {
-    drink: String,
-    #[serde(default)]
-    size: Option<String>,
-    #[serde(default)]
-    mods: Vec<String>,
+    items: Vec<ItemRequest>,
     #[serde(default)]
     name: Option<String>,
     #[serde(default)]
     promo_id: Option<String>,
     #[serde(default)]
-    is_free_reward: bool,
+    free_coffee: bool,
 }
 
 fn find_promo(id: &str) -> Option<(String, u64, Promo)> {
     find_one::<Promo>(PROMOS, "id", id)
 }
 
-/// Anyone can order. A signed-in customer *requests* the claim on the order; staff placing one
-/// is a walk-in. Nothing here credits a stamp or uses up a promo: that is the handshake.
+fn card_vouchers(card_id: &str) -> Vec<(String, u64, RewardVoucher)> {
+    records::find_by("vouchers", "cardId", &json!(card_id).to_string())
+        .map(|es| {
+            es.into_iter()
+                .filter_map(|e| {
+                    Some((e.id, e.revision, serde_json::from_str::<RewardVoucher>(&e.data).ok()?))
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn unredeemed_voucher(card_id: &str) -> Option<RewardVoucher> {
+    card_vouchers(card_id).into_iter().map(|(_, _, v)| v).find(|v| !v.redeemed)
+}
+
+/// Anyone can order. A customer signed in before ordering gets everything; a guest gets a QR to
+/// bind the order afterwards (stamps only). Nothing is credited here: that happens when the
+/// purchase is approved.
 pub async fn place_order(request: Request) -> Reply {
     let caller = who(&request).ok();
+    let host = host_origin(&request);
     let req: OrderReq = match parse_json(request).await {
         Ok(v) => v,
         Err(m) => return json_err(400, &m),
     };
-    let size =
-        req.size.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Regular".into());
-    let price = match quote(req.drink.trim(), &size, &req.mods) {
-        Ok(p) => p,
+    let (items, item_count, price) = match price_items(&req.items) {
+        Ok(v) => v,
         Err(m) => return json_err(400, &m),
     };
-    let staff_placed = caller.as_ref().is_some_and(|w| w.role != "customer");
     let member = caller
         .as_ref()
         .filter(|w| w.role == "customer")
@@ -489,7 +626,11 @@ pub async fn place_order(request: Request) -> Reply {
 
     let mut discount = 0;
     let mut promo_id = None;
-    if let Some(pid) = req.promo_id.as_deref().filter(|p| !p.is_empty()) {
+    let wants_promo = req.promo_id.as_deref().filter(|p| !p.is_empty());
+    if wants_promo.is_some() && req.free_coffee {
+        return json_err(400, "an offer and a free coffee cannot be combined");
+    }
+    if let Some(pid) = wants_promo {
         let Some(card) = member.as_ref() else {
             return json_err(403, "sign_in_to_use_offers");
         };
@@ -501,7 +642,15 @@ pub async fn place_order(request: Request) -> Reply {
             _ => return json_err(409, "offer_not_available"),
         }
     }
-    let is_free_reward = staff_placed && req.is_free_reward;
+    if req.free_coffee {
+        let Some(card) = member.as_ref() else {
+            return json_err(403, "sign_in_for_a_free_coffee");
+        };
+        if unredeemed_voucher(&card.id).is_none() {
+            return json_err(409, "no_free_coffee_available");
+        }
+        discount = free_coffee_cents(&items);
+    }
     let guest = req.name.as_deref().map(str::trim).filter(|n| !n.is_empty());
     let customer_name = match (&member, guest) {
         (Some(c), _) => c.customer_name.clone(),
@@ -510,35 +659,36 @@ pub async fn place_order(request: Request) -> Reply {
     };
 
     let order_number = all_orders().iter().map(|o| o.order_number).max().unwrap_or(100) + 1;
+    let id = ids::ulid();
+    let pairing = match new_pairing("order", bind_ttl(), Some(id.clone())) {
+        Ok(p) => p,
+        Err(r) => return r,
+    };
     let order = CoffeeOrder {
-        id: ids::ulid(),
+        id,
         order_number,
-        drink: req.drink.trim().to_string(),
-        size: size.clone(),
-        notes: String::new(),
-        stamps: if is_free_reward { 0 } else { 1 },
+        items,
+        item_count,
+        price_cents: price,
+        discount_cents: discount,
+        promo_id,
+        free_coffee: req.free_coffee,
         card_id: member.as_ref().map(|c| c.id.clone()),
         customer_name: customer_name.clone(),
-        is_free_reward,
+        bound_to: member.as_ref().map(|c| c.customer_name.clone()),
         status: OrderStatus::Queued,
         barista: None,
-        stamp_code: None,
-        claim_url: None,
         placed_at: now_secs(),
         brewing_at: None,
         ready_at: None,
         picked_up_at: None,
-        mods: req.mods.clone(),
-        price_cents: price,
-        discount_cents: discount,
-        promo_id,
-        claim_status: if member.is_some() { "requested" } else { "none" }.into(),
-        claimant_name: member.as_ref().map(|c| c.customer_name.clone()),
+        purchase_approved_at: None,
+        bind_id: Some(pairing.id.clone()),
     };
     if let Err(e) = records::create(
         "orders",
         &serde_json::to_string(&order).unwrap_or_default(),
-        &["status".into(), "orderNumber".into()],
+        &["status".into(), "orderNumber".into(), "id".into()],
     ) {
         return json_err(500, &format!("store error: {e:?}"));
     }
@@ -546,17 +696,17 @@ pub async fn place_order(request: Request) -> Reply {
     emit_event(
         "order.placed",
         &distinct,
-        format!("Order #{} queued: {} ({}) for {}", order_number, order.drink, size, customer_name),
+        format!("Order #{} queued: {} for {}", order_number, summary(&order.items), customer_name),
         vec![
             ("order_number", order_number.to_string()),
-            ("drink", order.drink.clone()),
-            ("size", size),
+            ("coffees", item_count.to_string()),
             ("customer", customer_name),
             ("member", member.is_some().to_string()),
             ("price_cents", price.to_string()),
         ],
     );
-    json_ok(201, json!({ "order": order_view(&order) }))
+    let origin = public_origin(host, None);
+    json_ok(201, json!({ "order": order_view(&order), "bind": pairing_json(&pairing, &origin) }))
 }
 
 /// An order as the screens see it: the stored fields plus what to charge.
@@ -566,7 +716,7 @@ pub fn order_view(o: &CoffeeOrder) -> Value {
     v
 }
 
-/// Public and minimal: the kiosk shows a guest where their drink is.
+/// Public and minimal: the kiosk shows a guest where their drink is and who it is for.
 pub fn order_status(id: &str) -> Reply {
     let Some((_, _, o)) = find_order_record(id) else {
         return json_err(404, "order_not_found");
@@ -574,150 +724,220 @@ pub fn order_status(id: &str) -> Reply {
     json_ok(
         200,
         json!({
-            "orderNumber": o.order_number, "drink": o.drink, "status": o.status.as_str(),
-            "claimStatus": o.claim_status,
+            "orderNumber": o.order_number, "status": o.status.as_str(),
+            "approved": o.purchase_approved_at.is_some(), "boundTo": o.bound_to,
+            "chargeCents": charge_cents(&o),
         }),
     )
 }
 
-// --- the handshake --------------------------------------------------------------------------
+// --- the purchase approval ----------------------------------------------------------------------
+//
+// The one place stamps, offers and vouchers change. Today the barista's queue raises it; the till
+// screen will call the same endpoint. The order is saved first (revision-checked) and the card,
+// promo and voucher after, so a retry can never credit twice.
 
-/// A signed-in customer asks for the stamps and discount on an order they ordered as a guest.
-pub fn claim_order(request: &Request, order_number: &str) -> Reply {
-    let w = match who(request) {
-        Ok(w) if w.role == "customer" => w,
-        Ok(_) => return json_err(403, "customers_only"),
-        Err(r) => return r,
-    };
-    let (_, _, card) = match my_card(&w) {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
-    let Ok(n) = order_number.parse::<u32>() else {
-        return json_err(400, "bad_order_number");
-    };
-    let found = list_all::<CoffeeOrder>("orders").into_iter().find(|(_, _, o)| o.order_number == n);
-    let Some((rec, rev, mut order)) = found else {
-        return json_err(404, "order_not_found");
-    };
-    if let Err(code) = request_claim(&mut order, &card.id, &card.customer_name) {
-        return json_err(409, code);
-    }
-    if records::update("orders", &rec, &serde_json::to_string(&order).unwrap_or_default(), rev)
-        .is_err()
-    {
-        return json_err(409, "order_concurrent_update");
-    }
-    emit_event(
-        "claim.requested",
-        &card.id,
-        format!("{} asked to collect stamps for order #{}", card.customer_name, order.order_number),
-        vec![
-            ("order_number", order.order_number.to_string()),
-            ("customer", card.customer_name.clone()),
-        ],
-    );
-    json_ok(200, json!({ "order": order_view(&order) }))
+struct ApprovalPlan {
+    card: Option<(String, u64, StampCard)>,
+    promo: Option<(String, u64, Promo)>,
+    voucher: Option<(String, u64, RewardVoucher)>,
 }
 
-#[derive(Deserialize)]
-struct Decision {
-    confirm: bool,
-}
-
-/// The barista's half of the handshake: it is them (stamps credited, promo used up) or it is
-/// not (full price, no stamps, the promo stays usable).
-pub async fn confirm_order(request: Request, id: &str) -> Reply {
-    let w = match staff(&request) {
-        Ok(w) => w,
-        Err(r) => return r,
-    };
-    let d: Decision = match parse_json(request).await {
-        Ok(v) => v,
-        Err(m) => return json_err(400, &m),
-    };
-    let Some((rec, rev, mut order)) = find_order_record(id) else {
-        return json_err(404, "order_not_found");
-    };
-    if let Err(code) = decide_claim(&mut order, d.confirm) {
-        return json_err(409, code);
-    }
-    let barista = user_of(&w.principal.subject).map(|u| u.name).unwrap_or_else(|| "Barista".into());
-    let mut card_out = None;
-    let mut vouchers = Vec::new();
-
-    if d.confirm {
-        let Some((crec, crev, mut card)) = order.card_id.as_deref().and_then(find_card_record)
-        else {
-            return json_err(404, "card_not_found");
-        };
-        // The discount shown at checkout stands only if the promo is still this member's to use.
-        if let Some(pid) = order.promo_id.clone() {
-            match find_promo(&pid) {
-                Some((prec, prev, mut p)) if promo_usable(&p, now_secs(), &card.id) => {
-                    p.used_by.push(card.id.clone());
-                    let _ = records::update(
-                        PROMOS,
-                        &prec,
-                        &serde_json::to_string(&p).unwrap_or_default(),
-                        prev,
-                    );
-                    emit_event(
-                        "promo.used",
-                        &card.id,
-                        format!(
-                            "{} used “{}” on order #{}",
-                            card.customer_name, p.title, order.order_number
-                        ),
-                        vec![("promo", p.title), ("saved_cents", order.discount_cents.to_string())],
-                    );
-                }
-                _ => order.discount_cents = 0,
+/// Reads what the approval will touch and fixes the order's discount to what is still true: a
+/// promo or voucher that is gone by now no longer takes anything off the bill.
+fn prepare_approval(order: &mut CoffeeOrder, now: i64) -> ApprovalPlan {
+    let card = order.card_id.as_deref().and_then(find_card_record);
+    let mut promo = None;
+    let mut voucher = None;
+    if let (Some(pid), Some((_, _, c))) = (order.promo_id.clone(), card.as_ref()) {
+        match find_promo(&pid) {
+            Some((r, v, p)) if promo_usable(&p, now, &c.id) => promo = Some((r, v, p)),
+            _ => {
+                order.discount_cents = 0;
+                order.promo_id = None;
             }
         }
-        let goal = stamps_required();
-        let earned = credit_stamps(&mut card, order.stamps, goal);
-        vouchers = issue_vouchers(&card, earned);
-        if records::update("cards", &crec, &serde_json::to_string(&card).unwrap_or_default(), crev)
-            .is_err()
-        {
-            return json_err(409, "card_concurrent_update");
+    }
+    if order.free_coffee {
+        let found = card
+            .as_ref()
+            .and_then(|(_, _, c)| card_vouchers(&c.id).into_iter().find(|(_, _, v)| !v.redeemed));
+        match found {
+            Some(v) => voucher = Some(v),
+            None => {
+                order.discount_cents = 0;
+                order.free_coffee = false;
+            }
         }
+    }
+    order.purchase_approved_at = Some(now);
+    ApprovalPlan { card, promo, voucher }
+}
+
+struct Approved {
+    card: Option<StampCard>,
+    vouchers: Vec<RewardVoucher>,
+}
+
+fn apply_approval(order: &CoffeeOrder, plan: ApprovalPlan, barista: &str) -> Approved {
+    let now = now_secs();
+    let mut out = Approved { card: None, vouchers: vec![] };
+    emit_event(
+        "purchase.approved",
+        order.card_id.as_deref().unwrap_or(&order.customer_name),
+        format!(
+            "Order #{} paid: {} coffees, €{:.2}",
+            order.order_number,
+            order.item_count,
+            f64::from(charge_cents(order)) / 100.0
+        ),
+        vec![
+            ("order_number", order.order_number.to_string()),
+            ("coffees", order.item_count.to_string()),
+            ("charge_cents", charge_cents(order).to_string()),
+            ("member", order.card_id.is_some().to_string()),
+            ("barista", barista.to_string()),
+        ],
+    );
+    if let Some((rec, rev, mut p)) = plan.promo {
+        if let Some(c) = plan.card.as_ref() {
+            p.used_by.push(c.2.id.clone());
+        }
+        let _ = records::update(PROMOS, &rec, &serde_json::to_string(&p).unwrap_or_default(), rev);
+        emit_event(
+            "promo.used",
+            order.card_id.as_deref().unwrap_or_default(),
+            format!("{} used “{}” on order #{}", order.customer_name, p.title, order.order_number),
+            vec![("promo", p.title), ("saved_cents", order.discount_cents.to_string())],
+        );
+    }
+    let Some((crec, crev, mut card)) = plan.card else {
+        return out;
+    };
+    if let Some((vrec, vrev, mut v)) = plan.voucher {
+        if apply_redeem(&mut v, &mut card, barista, now).is_ok() {
+            let _ = records::update(
+                "vouchers",
+                &vrec,
+                &serde_json::to_string(&v).unwrap_or_default(),
+                vrev,
+            );
+            emit_event(
+                "voucher.redeemed",
+                &card.id,
+                format!("{} redeemed Free Coffee {}", card.customer_name, v.code),
+                vec![("code", v.code), ("customer", card.customer_name.clone())],
+            );
+        }
+    }
+    // A free order is not a purchase: no stamp for it.
+    if charge_cents(order) > 0 {
+        let goal = stamps_required();
+        let earned = credit_stamps(&mut card, 1, goal);
+        out.vouchers = issue_vouchers(&card, earned);
         emit_event(
             "stamp.claimed",
             &card.id,
             format!(
-                "{} collected +{} stamp for {} ({}/{})",
-                card.customer_name, order.stamps, order.drink, card.stamps, goal
+                "{} collected a stamp on order #{} ({}/{})",
+                card.customer_name, order.order_number, card.stamps, goal
             ),
             vec![
-                ("drink", order.drink.clone()),
-                ("stamps", order.stamps.to_string()),
                 ("customer", card.customer_name.clone()),
+                ("order_number", order.order_number.to_string()),
             ],
         );
-        card_out = Some(card);
     }
+    let _ =
+        records::update("cards", &crec, &serde_json::to_string(&card).unwrap_or_default(), crev);
+    out.card = Some(card);
+    out
+}
+
+fn barista_name(w: &Who) -> String {
+    display_name(&w.principal.subject).unwrap_or_else(|| "Barista".to_string())
+}
+
+/// The purchase is approved (idempotent). The seam the till screen will call.
+pub async fn approve(request: Request, id: &str) -> Reply {
+    let w = match staff(&request) {
+        Ok(w) => w,
+        Err(r) => return r,
+    };
+    let Some((rec, rev, mut order)) = find_order_record(id) else {
+        return json_err(404, "order_not_found");
+    };
+    if order.purchase_approved_at.is_some() {
+        return json_ok(
+            200,
+            json!({ "order": order_view(&order), "card": null, "vouchersEarned": [] }),
+        );
+    }
+    let barista = barista_name(&w);
+    let plan = prepare_approval(&mut order, now_secs());
     if records::update("orders", &rec, &serde_json::to_string(&order).unwrap_or_default(), rev)
         .is_err()
     {
         return json_err(409, "order_concurrent_update");
     }
+    let done = apply_approval(&order, plan, &barista);
+    json_ok(
+        200,
+        json!({ "order": order_view(&order), "card": done.card, "vouchersEarned": done.vouchers }),
+    )
+}
+
+#[derive(Deserialize, Default)]
+struct AdvanceReq {
+    #[serde(default)]
+    status: Option<OrderStatus>,
+}
+
+/// queued → brewing → ready → picked up. The last step approves the purchase first if nobody has:
+/// handing a coffee over is the moment money changes hands at this counter.
+pub async fn advance(request: Request, id: &str) -> Reply {
+    let w = match staff(&request) {
+        Ok(w) => w,
+        Err(r) => return r,
+    };
+    let req: AdvanceReq = parse_json(request).await.unwrap_or_default();
+    let Some((rec, rev, mut order)) = find_order_record(id) else {
+        return json_err(404, "order_not_found");
+    };
+    let barista = barista_name(&w);
+    let now = now_secs();
+    let next = match advance_order(&mut order, req.status, &barista, now) {
+        Ok(s) => s,
+        Err(OrderError::InvalidTransition { from, to }) => {
+            return json_err(409, &format!("cannot go from {} to {}", from.as_str(), to.as_str()))
+        }
+    };
+    let plan = (next == OrderStatus::PickedUp && order.purchase_approved_at.is_none())
+        .then(|| prepare_approval(&mut order, now));
+    if records::update("orders", &rec, &serde_json::to_string(&order).unwrap_or_default(), rev)
+        .is_err()
+    {
+        return json_err(409, "order_concurrent_update");
+    }
+    let done = plan.map(|p| apply_approval(&order, p, &barista));
     emit_event(
-        if d.confirm { "claim.confirmed" } else { "claim.rejected" },
+        &format!("order.{}", next.as_str()),
         order.card_id.as_deref().unwrap_or(&order.customer_name),
-        format!(
-            "{} {} order #{} for {}",
-            barista,
-            if d.confirm { "confirmed" } else { "rejected the claim on" },
-            order.order_number,
-            order.claimant_name.clone().unwrap_or_default()
-        ),
-        vec![("order_number", order.order_number.to_string()), ("barista", barista)],
+        format!("Order #{} {} ({})", order.order_number, next.as_str().replace('_', " "), barista),
+        vec![
+            ("order_number", order.order_number.to_string()),
+            ("coffees", order.item_count.to_string()),
+            ("barista", barista),
+            ("customer", order.customer_name.clone()),
+        ],
     );
     json_ok(
         200,
-        json!({ "order": order_view(&order), "card": card_out, "vouchersEarned": vouchers }),
+        json!({
+            "order": order_view(&order),
+            "card": done.as_ref().and_then(|d| d.card.clone()),
+            "vouchersEarned": done.map(|d| d.vouchers).unwrap_or_default(),
+        }),
     )
 }
 
@@ -760,18 +980,6 @@ pub fn my_card_detail(request: &Request) -> Reply {
             "stampsRemaining": goal.saturating_sub(card.stamps), "vouchers": vouchers,
         }),
     )
-}
-
-pub async fn my_claim(request: Request) -> Reply {
-    let w = match who(&request) {
-        Ok(w) => w,
-        Err(r) => return r,
-    };
-    let (_, _, card) = match my_card(&w) {
-        Ok(c) => c,
-        Err(r) => return r,
-    };
-    claim_stamp(request, &card.id).await
 }
 
 fn offer_json(p: &Promo) -> Value {
@@ -834,7 +1042,7 @@ pub fn my_inbox_read(request: &Request) -> Reply {
     json_ok(200, json!({ "ok": true }))
 }
 
-// --- owner: customers and promos --------------------------------------------------------------
+// --- owner: customers, promos, trends -----------------------------------------------------------
 
 pub fn customers(request: &Request) -> Reply {
     if let Err(r) = owner(request) {
@@ -845,15 +1053,15 @@ pub fn customers(request: &Request) -> Reply {
         .into_iter()
         .filter(|c| c.subject.is_some())
         .map(|c| {
-            let mine: Vec<&CoffeeOrder> = orders
+            let paid: Vec<&CoffeeOrder> = orders
                 .iter()
                 .filter(|o| {
-                    o.card_id.as_deref() == Some(c.id.as_str()) && o.claim_status == "confirmed"
+                    o.card_id.as_deref() == Some(c.id.as_str()) && o.purchase_approved_at.is_some()
                 })
                 .collect();
-            let spend: u32 = mine.iter().map(|o| charge_cents(o)).sum();
+            let spend: u32 = paid.iter().map(|o| charge_cents(o)).sum();
             json!({
-                "name": c.customer_name, "email": c.email, "orders": mine.len(),
+                "name": c.customer_name, "email": c.email, "orders": paid.len(),
                 "spendCents": spend, "stamps": c.stamps,
             })
         })
@@ -937,8 +1145,10 @@ pub fn send_promo(request: &Request, id: &str) -> Reply {
     let (mut inboxed, mut emailed, mut email_failed) = (0, 0, 0);
     for card in &members {
         let body = format!(
-            "{}% off your next coffee at {}. Order at the kiosk, choose “Use −{}%”, and the barista will confirm it's you at pickup.",
-            promo.percent_off, shop_name(), promo.percent_off
+            "{}% off your next coffee at {}. Sign in at the kiosk before you order, choose “Use −{}%”, and it comes off at the counter.",
+            promo.percent_off,
+            shop_name(),
+            promo.percent_off
         );
         let msg = InboxMessage {
             id: ids::ulid(),
@@ -993,4 +1203,204 @@ pub fn end_promo(request: &Request, id: &str) -> Reply {
     promo.ended = true;
     let _ = records::update(PROMOS, &rec, &serde_json::to_string(&promo).unwrap_or_default(), rev);
     json_ok(200, json!({ "promo": promo_view(&promo, now_secs()) }))
+}
+
+fn query_value<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query.split('&').find_map(|pair| {
+        let (k, v) = pair.split_once('=')?;
+        (k == key && !v.is_empty()).then_some(v)
+    })
+}
+
+/// Percent-decoding for the drink name in a query string ("Oat%20Flat%20White", "+").
+fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => out.push(b' '),
+            b'%' if i + 2 < bytes.len() => match u8::from_str_radix(&s[i + 1..i + 3], 16) {
+                Ok(b) => {
+                    out.push(b);
+                    i += 2;
+                }
+                Err(_) => out.push(b'%'),
+            },
+            b => out.push(b),
+        }
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The owner's time series: orders by hour of the shop's day, a weekday × hour heatmap, coffees
+/// per order, the drink mix; all filterable. See the Trends paragraph of coffee.wit.
+pub fn trends_ep(request: &Request, query: &str) -> Reply {
+    if let Err(r) = owner(request) {
+        return r;
+    }
+    let days = query_value(query, "days").and_then(|d| d.parse().ok()).unwrap_or(7u32).clamp(1, 90);
+    let drink =
+        query_value(query, "drink").map(decode).filter(|d| DRINKS.iter().any(|(n, _)| n == d));
+    let items =
+        query_value(query, "items").map_or(ItemsFilter::Any, |s| ItemsFilter::parse(&decode(s)));
+    let who_filter = query_value(query, "who").map_or(Audience::All, Audience::parse);
+    let filter = TrendFilter { days, drink: drink.clone(), items, who: who_filter };
+    let (offset, open, close) = (utc_offset_minutes(), opening_hour(), closing_hour());
+    let t = trends(&all_orders(), &filter, now_secs(), offset, open, close);
+    json_ok(
+        200,
+        json!({
+            "filters": {
+                "days": days, "drink": drink, "items": query_value(query, "items").map(decode),
+                "who": query_value(query, "who").unwrap_or("all"),
+            },
+            "openHour": open, "closeHour": close, "utcOffsetMinutes": offset,
+            "summary": t.summary, "byHour": t.by_hour, "byDay": t.by_day,
+            "heatmap": t.heatmap, "itemsPerOrder": t.items_per_order, "drinkMix": t.drink_mix,
+        }),
+    )
+}
+
+// --- demo history -------------------------------------------------------------------------------
+
+/// A small deterministic generator: a demo shop needs the same history every time.
+struct Lcg(u64);
+
+impl Lcg {
+    fn next(&mut self) -> u64 {
+        self.0 =
+            self.0.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1_442_695_040_888_963_407);
+        self.0 >> 33
+    }
+
+    fn below(&mut self, n: u64) -> u64 {
+        self.next() % n.max(1)
+    }
+
+    fn pick(&mut self, weights: &[u64]) -> usize {
+        let total: u64 = weights.iter().sum();
+        let mut r = self.below(total);
+        for (i, w) in weights.iter().enumerate() {
+            if r < *w {
+                return i;
+            }
+            r -= *w;
+        }
+        weights.len() - 1
+    }
+}
+
+#[derive(Deserialize, Default)]
+struct DemoReq {
+    #[serde(default)]
+    days: Option<u32>,
+}
+
+/// History for a demo shop: a morning rush, a lunch bump, a quiet afternoon, busier Saturdays,
+/// orders of one to four coffees. Only when the shop opts in (`demo-data = "on"`), only once.
+pub async fn demo_data(request: Request) -> Reply {
+    if let Err(r) = owner(&request) {
+        return r;
+    }
+    if config::get("demo-data").ok().flatten().as_deref() != Some("on") {
+        return json_err(403, "demo_data_off");
+    }
+    if records::find_by("meta", "kind", &json!("demo").to_string())
+        .map(|v| !v.is_empty())
+        .unwrap_or(false)
+    {
+        return json_err(409, "demo_data_already_loaded");
+    }
+    let req: DemoReq = parse_json(request).await.unwrap_or_default();
+    let days = req.days.unwrap_or(14).clamp(1, 30);
+
+    let (offset, open, close) = (utc_offset_minutes(), opening_hour(), closing_hour());
+    let open_len = close.saturating_sub(open).max(1) as usize;
+    // Relative weight of each opening hour: rush at the start, a lunch bump, a quiet afternoon.
+    let shape = [3u64, 10, 8, 5, 4, 9, 8, 4, 3, 3, 2, 2, 2, 2, 2, 2];
+    let hour_weights: Vec<u64> = (0..open_len).map(|i| shape[i.min(shape.len() - 1)]).collect();
+    let drink_weights = [30u64, 22, 18, 12, 18];
+    let size_weights = [55u64, 28, 12, 5];
+    let members: Vec<StampCard> = all_cards().into_iter().filter(|c| c.subject.is_some()).collect();
+
+    let now = now_secs();
+    let today = (now + i64::from(offset) * 60).div_euclid(86_400);
+    let mut number = all_orders().iter().map(|o| o.order_number).max().unwrap_or(100);
+    let mut made = 0u32;
+    let mut rng = Lcg(0x005e_edc0_ffee);
+    for back in (1..=i64::from(days)).rev() {
+        let day = today - back;
+        let weekday = (day + 3).rem_euclid(7);
+        let volume = match weekday {
+            5 => 56,
+            6 => 38,
+            4 => 50,
+            _ => 44,
+        };
+        for _ in 0..volume + rng.below(9) {
+            let hour = open + rng.pick(&hour_weights) as u32;
+            let placed = day * 86_400 + i64::from(hour) * 3600 + rng.below(3600) as i64
+                - i64::from(offset) * 60;
+            let mut lines: Vec<ItemRequest> = Vec::new();
+            for _ in 0..=rng.pick(&size_weights) {
+                let drink = DRINKS[rng.pick(&drink_weights)].0;
+                match lines.iter_mut().find(|l| l.drink == drink) {
+                    Some(l) => l.qty = Some(l.qty.unwrap_or(1) + 1),
+                    None => lines.push(ItemRequest {
+                        drink: drink.into(),
+                        size: None,
+                        mods: vec![],
+                        qty: Some(1),
+                    }),
+                }
+            }
+            let Ok((items, item_count, price)) = price_items(&lines) else { continue };
+            let member = (!members.is_empty() && rng.below(100) < 35)
+                .then(|| &members[rng.below(members.len() as u64) as usize]);
+            number += 1;
+            let brewing = placed + 20 + rng.below(90) as i64;
+            let ready = brewing + 60 + rng.below(150) as i64 + i64::from(item_count) * 15;
+            let order = CoffeeOrder {
+                id: ids::ulid(),
+                order_number: number,
+                items,
+                item_count,
+                price_cents: price,
+                discount_cents: 0,
+                promo_id: None,
+                free_coffee: false,
+                card_id: member.map(|c| c.id.clone()),
+                customer_name: member.map_or("Guest".to_string(), |c| c.customer_name.clone()),
+                bound_to: member.map(|c| c.customer_name.clone()),
+                status: OrderStatus::PickedUp,
+                barista: Some("Marco".into()),
+                placed_at: placed,
+                brewing_at: Some(brewing),
+                ready_at: Some(ready),
+                picked_up_at: Some(ready + 25),
+                purchase_approved_at: Some(ready + 20),
+                bind_id: None,
+            };
+            if records::create(
+                "orders",
+                &serde_json::to_string(&order).unwrap_or_default(),
+                &["status".into(), "orderNumber".into(), "id".into()],
+            )
+            .is_ok()
+            {
+                made += 1;
+            }
+        }
+    }
+    let _ = records::create(
+        "meta",
+        &json!({ "kind": "demo", "orders": made }).to_string(),
+        &["kind".into()],
+    );
+    json_ok(
+        200,
+        json!({ "orders": made, "days": days, "firstDay": date_string(today - i64::from(days)) }),
+    )
 }
