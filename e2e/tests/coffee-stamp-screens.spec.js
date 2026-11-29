@@ -132,4 +132,37 @@ test.describe.serial('coffee-stamp screens', () => {
     await owner.selectOption('#fDrink', 'Ceremonial Matcha');
     await expect(owner.locator('#trendSummary')).not.toHaveText(before);
   });
+
+  test('the owner adds a seasonal coffee on the Menu tab and the kiosk offers it; hiding it takes it away again', async ({ browser }) => {
+    const name = `Maple Latte ${RUN}`;
+    const owner = await staffPage(browser, '/owner', 'owner@shop.test', 'ownerpass1');
+    await owner.click('#tabMenu');
+    await owner.fill('#menuName', name);
+    await owner.fill('#menuDesc', 'Tastes like a Canadian autumn');
+    await owner.fill('#menuPrice', '5.40');
+    await owner.fill('#menuCategory', 'Seasonal');
+    await owner.check('#menuSeasonal');
+    await owner.click('#menuSave');
+    const card = owner.locator('.menuItem', { hasText: name });
+    await expect(card).toHaveAttribute('data-state', 'in-season');
+    await expect(card).toContainText('5.40');
+
+    const kiosk = await kioskPage(browser);
+    const tile = kiosk.locator(`#menu .drink[data-drink="${name}"]`);
+    await expect(tile).toBeVisible();
+    await expect(tile).toContainText('Seasonal');
+    await expect(tile).toContainText('5.40');
+    await tile.click();
+    await expect(kiosk.locator('#total')).toContainText('5.40');
+
+    await card.locator('.menuHide').click();
+    await expect(card).toHaveAttribute('data-state', 'hidden');
+    const fresh = await kioskPage(browser);
+    await expect(fresh.locator('#menu .drink').first()).toBeVisible();
+    await expect(fresh.locator(`#menu .drink[data-drink="${name}"]`)).toHaveCount(0);
+
+    await card.locator('.menuDelete').click();
+    await owner.click('#confirmYes');
+    await expect(owner.locator('.menuItem', { hasText: name })).toHaveCount(0);
+  });
 });

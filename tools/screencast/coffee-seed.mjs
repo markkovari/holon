@@ -23,6 +23,15 @@ export async function seed(base = BASE) {
   await call("POST", "/api/staff", { ...BARISTA, role: "barista" }, owner, base);
   const barista = await login(BARISTA.email, BARISTA.password, base);
 
+  // A menu the owner has made their own: an autumn special in season, a winter one about to start,
+  // and a house coffee. (The shop runs on UTC+1, see apps/coffee-stamp.toml.)
+  const day = (plus) => new Date(Date.now() + 3600e3 + plus * 86400e3).toISOString().slice(0, 10);
+  for (const item of [
+    { name: "Pumpkin Spice Latte", description: "Autumn in a cup", priceCents: 540, category: "Seasonal", seasonal: true, from: day(-20), to: day(2) },
+    { name: "Gingerbread Latte", description: "Warm spices, oat milk", priceCents: 560, category: "Seasonal", seasonal: true, from: day(2), to: day(40) },
+    { name: "Cortado", description: "Equal parts espresso and milk", priceCents: 350, category: "Espresso" },
+  ]) await call("POST", "/api/menu", item, owner, base);
+
   const members = {};
   for (const name of ["Maya", "Noah", "Lena", "Sam", "Eve"]) {
     const email = `${name.toLowerCase()}@coffee.test`;

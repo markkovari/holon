@@ -6,10 +6,11 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::logic::{
-    advance_order, apply_redeem, charge_cents, credit_stamps, date_string, discount_cents,
-    free_coffee_cents, pairing_status, price_items, promo_state, promo_usable, release_benefits,
-    summary, top_role, trends, Audience, InboxMessage, ItemRequest, ItemsFilter, OrderError,
-    Pairing, Promo, TrendFilter, BIND_TTL_SECS, DRINKS, MODS, SIGNIN_TTL_SECS, SIZES,
+    advance_order, apply_redeem, charge_cents, credit_stamps, date_string, default_menu,
+    discount_cents, free_coffee_cents, menu_state, orderable, pairing_status, price_items,
+    promo_state, promo_usable, release_benefits, summary, top_role, trends, validate_menu,
+    Audience, InboxMessage, ItemRequest, ItemsFilter, MenuItem, OrderError, Pairing, Promo,
+    TrendFilter, BIND_TTL_SECS, MODS, SIGNIN_TTL_SECS, SIZES,
 };
 
 pub const TENANT: &str = "coffee";
@@ -556,19 +557,230 @@ pub fn pair_close(id: &str) -> Reply {
 }
 
 // --- menu -----------------------------------------------------------------------------------
+//
+// The owner's menu lives in records. A shop that never edited it starts with five coffees, seeded
+// once on first use (a flag record stops them coming back after the owner deletes them).
 
+const MENU: &str = "menu";
+
+fn ensure_menu() {
+    let seeded = records::find_by("meta", "kind", &json!("menu-seeded").to_string())
+        .map(|v| !v.is_empty())
+        .unwrap_or(false);
+    if seeded {
+        return;
+    }
+    let _ =
+        records::create("meta", &json!({ "kind": "menu-seeded" }).to_string(), &["kind".into()]);
+    for item in default_menu(now_secs()) {
+        let _ = records::create(
+            MENU,
+            &serde_json::to_string(&item).unwrap_or_default(),
+            &["id".into(), "name".into()],
+        );
+    }
+}
+
+fn menu_records() -> Vec<(String, u64, MenuItem)> {
+    ensure_menu();
+    list_all::<MenuItem>(MENU)
+}
+
+fn menu_items() -> Vec<MenuItem> {
+    menu_records().into_iter().map(|(_, _, m)| m).collect()
+}
+
+/// Today's date in the shop's time, `YYYY-MM-DD`.
+fn shop_today() -> String {
+    date_string((now_secs() + i64::from(utc_offset_minutes()) * 60).div_euclid(86_400))
+}
+
+fn item_view(m: &MenuItem, today: &str) -> Value {
+    let mut v = serde_json::to_value(m).unwrap_or(Value::Null);
+    v["state"] = json!(menu_state(m, today));
+    v
+}
+
+/// Public: only what can be ordered today (active, and in season if seasonal).
 pub fn menu() -> Reply {
-    let pairs = |t: &[(&str, u32)], key: &str| -> Vec<Value> {
-        t.iter().map(|(n, c)| json!({ "name": n, key: c })).collect()
+    let today = shop_today();
+    let mut items: Vec<MenuItem> =
+        menu_items().into_iter().filter(|m| orderable(m, &today)).collect();
+    items.sort_by(|a, b| (a.created_at, &a.name).cmp(&(b.created_at, &b.name)));
+    let pairs = |t: &[(&str, u32)]| -> Vec<Value> {
+        t.iter().map(|(n, c)| json!({ "name": n, "extraCents": c })).collect()
     };
     json_ok(
         200,
         json!({
-            "drinks": pairs(DRINKS, "priceCents"),
-            "sizes": pairs(SIZES, "extraCents"),
-            "mods": pairs(MODS, "extraCents"),
+            "drinks": items.iter().map(|m| json!({
+                "id": m.id, "name": m.name, "description": m.description, "priceCents": m.price_cents,
+                "category": m.category, "seasonal": m.seasonal,
+                "until": if m.seasonal { m.to.clone() } else { None },
+            })).collect::<Vec<_>>(),
+            "sizes": pairs(SIZES),
+            "mods": pairs(MODS),
         }),
     )
+}
+
+/// Owner: every item with its state, so hidden and out-of-season ones can be managed.
+pub fn menu_all(request: &Request) -> Reply {
+    if let Err(r) = owner(request) {
+        return r;
+    }
+    let today = shop_today();
+    let mut items = menu_items();
+    items.sort_by(|a, b| {
+        (&a.category, !a.seasonal, &a.name).cmp(&(&b.category, !b.seasonal, &b.name))
+    });
+    json_ok(
+        200,
+        json!({ "today": today, "items": items.iter().map(|m| item_view(m, &today)).collect::<Vec<_>>() }),
+    )
+}
+
+/// `Some(None)` clears a field the client sent as null or "", `None` leaves it alone.
+fn patch_text(body: &Value, key: &str) -> Option<Option<String>> {
+    match body.get(key)? {
+        Value::Null => Some(None),
+        Value::String(s) if s.trim().is_empty() => Some(None),
+        Value::String(s) => Some(Some(s.trim().to_string())),
+        _ => None,
+    }
+}
+
+/// Applies the fields a client sent onto an item.
+fn apply_menu_fields(item: &mut MenuItem, body: &Value) {
+    if let Some(Some(n)) = patch_text(body, "name") {
+        item.name = n;
+    }
+    if let Some(d) = patch_text(body, "description") {
+        item.description = d.unwrap_or_default();
+    }
+    if let Some(Some(c)) = patch_text(body, "category") {
+        item.category = c;
+    }
+    if let Some(p) = body.get("priceCents").and_then(Value::as_u64) {
+        item.price_cents = p.min(u64::from(u32::MAX)) as u32;
+    }
+    if let Some(b) = body.get("seasonal").and_then(Value::as_bool) {
+        item.seasonal = b;
+    }
+    if let Some(b) = body.get("active").and_then(Value::as_bool) {
+        item.active = b;
+    }
+    if let Some(f) = patch_text(body, "from") {
+        item.from = f;
+    }
+    if let Some(t) = patch_text(body, "to") {
+        item.to = t;
+    }
+    if !item.seasonal {
+        // Turning seasonal off drops the dates with it.
+        item.from = None;
+        item.to = None;
+    }
+}
+
+fn name_taken(items: &[(String, u64, MenuItem)], name: &str, except: Option<&str>) -> bool {
+    items.iter().any(|(_, _, m)| {
+        m.name.to_lowercase() == name.to_lowercase() && except != Some(m.id.as_str())
+    })
+}
+
+pub async fn menu_create(request: Request) -> Reply {
+    if let Err(r) = owner(&request) {
+        return r;
+    }
+    let body: Value = match parse_json(request).await {
+        Ok(v) => v,
+        Err(m) => return json_err(400, &m),
+    };
+    let mut item = MenuItem {
+        id: ids::ulid(),
+        name: String::new(),
+        description: String::new(),
+        price_cents: 0,
+        category: "Coffee".into(),
+        seasonal: false,
+        from: None,
+        to: None,
+        active: true,
+        created_at: now_secs(),
+    };
+    apply_menu_fields(&mut item, &body);
+    if let Err(m) = validate_menu(&item) {
+        return json_err(400, &m);
+    }
+    if name_taken(&menu_records(), &item.name, None) {
+        return json_err(409, "that name is already on the menu");
+    }
+    if let Err(e) = records::create(
+        MENU,
+        &serde_json::to_string(&item).unwrap_or_default(),
+        &["id".into(), "name".into()],
+    ) {
+        return json_err(500, &format!("store error: {e:?}"));
+    }
+    emit_event(
+        "menu.created",
+        "owner",
+        format!("{} added to the menu (€{:.2})", item.name, f64::from(item.price_cents) / 100.0),
+        vec![("drink", item.name.clone()), ("seasonal", item.seasonal.to_string())],
+    );
+    json_ok(201, json!({ "item": item_view(&item, &shop_today()) }))
+}
+
+pub async fn menu_update(request: Request, id: &str) -> Reply {
+    if let Err(r) = owner(&request) {
+        return r;
+    }
+    let body: Value = match parse_json(request).await {
+        Ok(v) => v,
+        Err(m) => return json_err(400, &m),
+    };
+    let all = menu_records();
+    let Some((rec, rev, mut item)) = all.iter().find(|(_, _, m)| m.id == id).cloned() else {
+        return json_err(404, "menu_item_not_found");
+    };
+    apply_menu_fields(&mut item, &body);
+    if let Err(m) = validate_menu(&item) {
+        return json_err(400, &m);
+    }
+    if name_taken(&all, &item.name, Some(id)) {
+        return json_err(409, "that name is already on the menu");
+    }
+    if records::update(MENU, &rec, &serde_json::to_string(&item).unwrap_or_default(), rev).is_err()
+    {
+        return json_err(409, "menu_concurrent_update");
+    }
+    emit_event(
+        "menu.updated",
+        "owner",
+        format!("{} changed on the menu ({})", item.name, menu_state(&item, &shop_today())),
+        vec![("drink", item.name.clone())],
+    );
+    json_ok(200, json!({ "item": item_view(&item, &shop_today()) }))
+}
+
+pub fn menu_delete(request: &Request, id: &str) -> Reply {
+    if let Err(r) = owner(request) {
+        return r;
+    }
+    let Some((rec, _, item)) = menu_records().into_iter().find(|(_, _, m)| m.id == id) else {
+        return json_err(404, "menu_item_not_found");
+    };
+    if records::delete(MENU, &rec).is_err() {
+        return json_err(500, "store error");
+    }
+    emit_event(
+        "menu.deleted",
+        "owner",
+        format!("{} removed from the menu", item.name),
+        vec![("drink", item.name)],
+    );
+    json_ok(200, json!({ "ok": true }))
 }
 
 // --- ordering -------------------------------------------------------------------------------
@@ -615,7 +827,7 @@ pub async fn place_order(request: Request) -> Reply {
         Ok(v) => v,
         Err(m) => return json_err(400, &m),
     };
-    let (items, item_count, price) = match price_items(&req.items) {
+    let (items, item_count, price) = match price_items(&req.items, &menu_items(), &shop_today()) {
         Ok(v) => v,
         Err(m) => return json_err(400, &m),
     };
@@ -1241,8 +1453,7 @@ pub fn trends_ep(request: &Request, query: &str) -> Reply {
         return r;
     }
     let days = query_value(query, "days").and_then(|d| d.parse().ok()).unwrap_or(7u32).clamp(1, 90);
-    let drink =
-        query_value(query, "drink").map(decode).filter(|d| DRINKS.iter().any(|(n, _)| n == d));
+    let drink = query_value(query, "drink").map(decode).filter(|d| !d.trim().is_empty());
     let items =
         query_value(query, "items").map_or(ItemsFilter::Any, |s| ItemsFilter::parse(&decode(s)));
     let who_filter = query_value(query, "who").map_or(Audience::All, Audience::parse);
@@ -1321,7 +1532,14 @@ pub async fn demo_data(request: Request) -> Reply {
     // Relative weight of each opening hour: rush at the start, a lunch bump, a quiet afternoon.
     let shape = [3u64, 10, 8, 5, 4, 9, 8, 4, 3, 3, 2, 2, 2, 2, 2, 2];
     let hour_weights: Vec<u64> = (0..open_len).map(|i| shape[i.min(shape.len() - 1)]).collect();
-    let drink_weights = [30u64, 22, 18, 12, 18];
+    let on_menu: Vec<MenuItem> =
+        menu_items().into_iter().filter(|m| orderable(m, &shop_today())).collect();
+    if on_menu.is_empty() {
+        return json_err(409, "the menu is empty");
+    }
+    // The first five coffees are the regulars; anything the owner added sells less.
+    let drink_weights: Vec<u64> =
+        (0..on_menu.len()).map(|i| [30u64, 22, 18, 12, 18].get(i).copied().unwrap_or(6)).collect();
     let size_weights = [55u64, 28, 12, 5];
     let members: Vec<StampCard> = all_cards().into_iter().filter(|c| c.subject.is_some()).collect();
 
@@ -1345,7 +1563,7 @@ pub async fn demo_data(request: Request) -> Reply {
                 - i64::from(offset) * 60;
             let mut lines: Vec<ItemRequest> = Vec::new();
             for _ in 0..=rng.pick(&size_weights) {
-                let drink = DRINKS[rng.pick(&drink_weights)].0;
+                let drink = on_menu[rng.pick(&drink_weights)].name.as_str();
                 match lines.iter_mut().find(|l| l.drink == drink) {
                     Some(l) => l.qty = Some(l.qty.unwrap_or(1) + 1),
                     None => lines.push(ItemRequest {
@@ -1356,7 +1574,10 @@ pub async fn demo_data(request: Request) -> Reply {
                     }),
                 }
             }
-            let Ok((items, item_count, price)) = price_items(&lines) else { continue };
+            let Ok((items, item_count, price)) = price_items(&lines, &on_menu, &shop_today())
+            else {
+                continue;
+            };
             let member = (!members.is_empty() && rng.below(100) < 35)
                 .then(|| &members[rng.below(members.len() as u64) as usize]);
             number += 1;

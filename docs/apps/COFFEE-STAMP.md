@@ -9,7 +9,7 @@ One component, three screens, three roles. Every state change is an event on `ev
 |---|---|---|
 | customer | `/` the shop kiosk | big buttons, a cart of several coffees, no account needed; signed in it adds "order again", stamps, offers, a free coffee and an inbox |
 | barista | `/barista` | the live queue (Queued → Brewing → Ready): who each ticket is for, what to charge, one button per step |
-| owner | `/owner` | overview, **trends** (the busy hours), promos, customers, staff |
+| owner | `/owner` | overview, **trends** (the busy hours), **menu** (the coffees on offer), promos, customers, staff |
 
 The customer's own phone opens `/m/{pairId}` only to say "it was me" to the kiosk.
 
@@ -52,6 +52,20 @@ call the same endpoint later and the queue button goes away.
   uses each promo once, chosen at the kiosk before ordering. Browser Web Push is not built: it needs a VAPID
   component the repo does not have.
 
+## The menu
+
+The owner decides what the shop offers, on the **Menu** tab: add a coffee (name, one-line description, price,
+category), edit it, hide it without deleting it, delete it. A **seasonal** coffee has a start and an end date (either
+may be open): the kiosk offers it only inside its season, with a 🍂 badge and "until 31 Dec", and an upcoming
+or ended one waits quietly on the owner's list ("Starts 1 Dec", "Season ended").
+
+- The kiosk shows only what can be ordered today, grouped by category, and a cart or "order again" tile drops a
+  coffee that has left the menu. The server enforces the same rule: ordering something hidden or out of season is a 400.
+- Prices are copied onto the order when it is placed, so changing or deleting a coffee never changes what was
+  already ordered, and the trends keep counting a deleted coffee in the history.
+- A shop that has never edited its menu starts with five coffees, seeded once on first use. Sizes and extras are fixed
+  for now. Seasons use the shop's clock (`utc-offset-minutes`).
+
 ## Trends
 
 `GET /api/analytics/trends` answers "when are we busy, and what do people order?" from the order records
@@ -69,8 +83,8 @@ The shop's clock and hours are config: `utc-offset-minutes`, `opening-hour`, `cl
 The routes are listed in the header of
 [`wit/coffee.wit`](../../components/coffee-stamp-domain/wit/coffee.wit).
 
-- `cargo test -p coffee-stamp-domain`: pricing, carts, discounts, promo lifecycle, pairing, the trends maths.
-- `e2e/tests/coffee-stamp.spec.js`: roles, carts, binding and "Not you?", the approval, free coffee, trends, over HTTP.
+- `cargo test -p coffee-stamp-domain`: pricing, carts, the menu and its seasons, discounts, promo lifecycle, pairing, the trends maths.
+- `e2e/tests/coffee-stamp.spec.js`: roles, carts, the menu, binding and "Not you?", the approval, free coffee, trends, over HTTP.
 - `e2e/tests/coffee-stamp-screens.spec.js`: the kiosk, phone, barista and owner screens in a real browser.
   Both run against a fresh `cargo xtask host coffee-stamp`.
 - `tools/screencast/coffee-roles.mjs` records a 1080p, 60 fps video of the three roles (`coffee-roles.sh` encodes it).

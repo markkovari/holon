@@ -15,6 +15,8 @@ const api = (request) => async (method, path, data, who) => {
   return { status: res.status(), body: await res.json().catch(() => ({})) };
 };
 const espresso = (qty) => ({ drink: 'Double Espresso', qty });
+// The shop runs on UTC+1 (apps/coffee-stamp.toml): its "today" for seasons.
+const shopDay = (plusDays = 0) => new Date(Date.now() + 3600e3 + plusDays * 86400e3).toISOString().slice(0, 10);
 
 test.describe.serial('coffee-stamp', () => {
   let call;
@@ -156,6 +158,74 @@ test.describe.serial('coffee-stamp', () => {
     expect(top.find((d) => d.drink === 'Ceremonial Matcha').count).toBe(1);
   });
 
+  test('the owner shapes the menu: seasonal coffees come and go by date, hidden ones vanish, old orders keep their price', async () => {
+    const menu = async () => (await call('GET', '/api/menu')).body.drinks.map((d) => d.name);
+    expect(await menu()).toEqual(['Oat Flat White', 'Double Espresso', 'Iced Caramel Latte', 'Pour-Over Single Origin', 'Ceremonial Matcha']);
+    expect((await call('POST', '/api/menu', { name: 'X', priceCents: 400 }, 'barista')).status).toBe(403);
+    expect((await call('POST', '/api/menu', { name: 'X', priceCents: 400 }, 'maya')).status).toBe(403);
+    expect((await call('GET', '/api/menu/all', null, 'barista')).status).toBe(403);
+
+    const add = (body) => call('POST', '/api/menu', body, 'owner');
+    const pumpkin = await add({ name: 'Pumpkin Spice Latte', description: 'Autumn in a cup', priceCents: 540, category: 'Seasonal', seasonal: true, from: shopDay(-5), to: shopDay(30) });
+    expect(pumpkin.status).toBe(201);
+    expect(pumpkin.body.item).toMatchObject({ state: 'in-season', category: 'Seasonal', seasonal: true });
+    const ginger = (await add({ name: 'Gingerbread Latte', priceCents: 560, category: 'Seasonal', seasonal: true, from: shopDay(10), to: shopDay(40) })).body.item;
+    const iced = (await add({ name: 'Summer Cold Brew', priceCents: 480, category: 'Cold', seasonal: true, from: shopDay(-90), to: shopDay(-30) })).body.item;
+    expect([ginger.state, iced.state]).toEqual(['upcoming', 'ended']);
+    const cortado = (await add({ name: 'Cortado', priceCents: 350 })).body.item;
+    expect(cortado).toMatchObject({ state: 'active', category: 'Coffee', seasonal: false });
+
+    expect(await menu()).toEqual(expect.arrayContaining(['Pumpkin Spice Latte', 'Cortado']));
+    expect(await menu()).not.toEqual(expect.arrayContaining(['Gingerbread Latte']));
+    expect(await menu()).not.toEqual(expect.arrayContaining(['Summer Cold Brew']));
+    const all = (await call('GET', '/api/menu/all', null, 'owner')).body.items;
+    expect(all.map((i) => i.name)).toEqual(expect.arrayContaining(['Gingerbread Latte', 'Summer Cold Brew']));
+    expect((await call('GET', '/api/menu')).body.drinks.find((d) => d.name === 'Pumpkin Spice Latte')).toMatchObject({ seasonal: true, until: shopDay(30), category: 'Seasonal' });
+
+    // Validation and names.
+    expect((await add({ name: 'pumpkin spice latte', priceCents: 500 })).status).toBe(409);
+    expect((await add({ name: 'Free', priceCents: 0 })).status).toBe(400);
+    expect((await add({ name: 'Bad dates', priceCents: 500, seasonal: true, from: '2026-02-30' })).status).toBe(400);
+    expect((await add({ name: 'Backwards', priceCents: 500, seasonal: true, from: shopDay(5), to: shopDay(1) })).status).toBe(400);
+    const stray = await add({ name: 'Dates but not seasonal', priceCents: 500, from: shopDay(1) });
+    expect(stray.body.item, 'un-ticking "seasonal" drops the dates rather than failing').toMatchObject({ seasonal: false, from: null, state: 'active' });
+    await call('POST', `/api/menu/${stray.body.item.id}/delete`, {}, 'owner');
+
+    // Ordering follows the menu.
+    expect((await call('POST', '/api/orders', { items: [{ drink: 'Gingerbread Latte' }] })).status).toBe(400);
+    expect((await call('POST', '/api/orders', { items: [{ drink: 'Summer Cold Brew' }] })).status).toBe(400);
+    const first = await call('POST', '/api/orders', { items: [{ drink: 'Pumpkin Spice Latte', qty: 2 }] });
+    expect(first.body.order).toMatchObject({ priceCents: 1080, itemCount: 2 });
+
+    // Editing a price changes new orders only.
+    const edited = await call('POST', `/api/menu/${pumpkin.body.item.id}`, { priceCents: 600 }, 'owner');
+    expect(edited.body.item.priceCents).toBe(600);
+    expect((await call('POST', '/api/orders', { items: [{ drink: 'Pumpkin Spice Latte' }] })).body.order.priceCents).toBe(600);
+    expect((await call('GET', `/api/orders/${first.body.order.id}/status`)).body.chargeCents).toBe(1080);
+
+    // Hiding and showing; bringing a season forward; clearing the dates.
+    await call('POST', `/api/menu/${cortado.id}`, { active: false }, 'owner');
+    expect(await menu()).not.toEqual(expect.arrayContaining(['Cortado']));
+    expect((await call('POST', '/api/orders', { items: [{ drink: 'Cortado' }] })).status).toBe(400);
+    await call('POST', `/api/menu/${cortado.id}`, { active: true }, 'owner');
+    expect(await menu()).toEqual(expect.arrayContaining(['Cortado']));
+    await call('POST', `/api/menu/${ginger.id}`, { from: shopDay(-1) }, 'owner');
+    expect(await menu()).toEqual(expect.arrayContaining(['Gingerbread Latte']));
+    const open = (await call('POST', `/api/menu/${iced.id}`, { to: '' }, 'owner')).body.item;
+    expect(open).toMatchObject({ state: 'in-season', to: null });
+    expect((await call('POST', `/api/menu/${iced.id}`, { seasonal: false }, 'owner')).body.item).toMatchObject({ state: 'active', from: null, to: null });
+    expect((await call('POST', `/api/menu/${cortado.id}`, { name: 'Pumpkin Spice Latte' }, 'owner')).status).toBe(409);
+    expect((await call('POST', '/api/menu/nope', { priceCents: 500 }, 'owner')).status).toBe(404);
+
+    // Deleting removes it from the menu; the order already placed stays.
+    expect((await call('POST', `/api/menu/${pumpkin.body.item.id}/delete`, {}, 'barista')).status).toBe(403);
+    expect((await call('POST', `/api/menu/${pumpkin.body.item.id}/delete`, {}, 'owner')).status).toBe(200);
+    expect(await menu()).not.toEqual(expect.arrayContaining(['Pumpkin Spice Latte']));
+    expect((await call('POST', '/api/orders', { items: [{ drink: 'Pumpkin Spice Latte' }] })).status).toBe(400);
+    expect((await call('GET', `/api/orders/${first.body.order.id}/status`)).status).toBe(200);
+    expect((await call('POST', `/api/menu/${pumpkin.body.item.id}/delete`, {}, 'owner')).status).toBe(404);
+  });
+
   test('trends: real orders answer today, demo history fills the weeks, filters narrow it', async () => {
     const today = (await call('GET', '/api/analytics/trends?days=1', null, 'owner')).body;
     expect(today.summary.orders).toBeGreaterThan(5);
@@ -188,8 +258,9 @@ test.describe.serial('coffee-stamp', () => {
     const guests = (await call('GET', '/api/analytics/trends?days=14&who=guest', null, 'owner')).body;
     expect(members.summary.orders + guests.summary.orders).toBe(all.summary.orders);
     expect(members.summary.memberShare).toBe(1);
-    const unknown = (await call('GET', '/api/analytics/trends?days=14&drink=Nope', null, 'owner')).body;
-    expect(unknown.summary.orders, 'an unknown drink is ignored, not an empty answer').toBe(all.summary.orders);
+    const pumpkin = (await call('GET', '/api/analytics/trends?days=14&drink=Pumpkin%20Spice%20Latte', null, 'owner')).body;
+    expect(pumpkin.summary.coffees, 'a drink deleted from the menu still counts in the history').toBe(3);
+    expect((await call('GET', '/api/analytics/trends?days=14&drink=Nope', null, 'owner')).body.summary.orders).toBe(0);
   });
 
   test('the kiosk signs in through the shop QR, once, and only for a customer who says it was them', async () => {

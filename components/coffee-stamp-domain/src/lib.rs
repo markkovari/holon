@@ -222,6 +222,10 @@ impl Guest for Component {
                 shop::pair_approve(request, id).await
             }
             (Method::Get, ["api", "menu"]) => shop::menu(),
+            (Method::Get, ["api", "menu", "all"]) => shop::menu_all(&request),
+            (Method::Post, ["api", "menu"]) => shop::menu_create(request).await,
+            (Method::Post, ["api", "menu", id, "delete"]) => shop::menu_delete(&request, id),
+            (Method::Post, ["api", "menu", id]) => shop::menu_update(request, id).await,
             (Method::Post, ["api", "orders"]) => shop::place_order(request).await,
             (Method::Get, ["api", "orders", id, "status"]) => shop::order_status(id),
             (Method::Get, ["api", "me", "orders"]) => shop::my_orders(&request),

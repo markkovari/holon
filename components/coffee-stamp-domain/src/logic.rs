@@ -239,24 +239,149 @@ pub fn state_timing_stats(orders: &[CoffeeOrder]) -> StateTimingStats {
 
 // --- menu and pricing -----------------------------------------------------------------------
 
-pub const DRINKS: &[(&str, u32)] = &[
-    ("Oat Flat White", 420),
-    ("Double Espresso", 300),
-    ("Iced Caramel Latte", 480),
-    ("Pour-Over Single Origin", 450),
-    ("Ceremonial Matcha", 520),
+/// What a shop that has never edited its menu starts with: (name, description, cents, category).
+pub const DEFAULT_MENU: &[(&str, &str, u32, &str)] = &[
+    ("Oat Flat White", "Double ristretto, velvety oat milk", 420, "Milk coffee"),
+    ("Double Espresso", "Two shots, nothing else", 300, "Espresso"),
+    ("Iced Caramel Latte", "Cold milk, espresso, house caramel", 480, "Cold"),
+    ("Pour-Over Single Origin", "Whatever is on the shelf this week", 450, "Filter"),
+    ("Ceremonial Matcha", "Whisked to order", 520, "Tea"),
 ];
 pub const SIZES: &[(&str, u32)] = &[("Regular", 0), ("Large", 60)];
 pub const MODS: &[(&str, u32)] = &[("Extra shot", 50), ("Oat milk", 40), ("Decaf", 0)];
 
-/// Price of one coffee in cents. Unknown drinks, sizes and options are refused rather than priced
-/// at zero, so a typo in a client cannot give coffee away.
-pub fn quote(drink: &str, size: &str, mods: &[String]) -> Result<u32, String> {
-    let base = DRINKS
+/// One coffee on the owner's menu.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct MenuItem {
+    pub id: String,
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    pub price_cents: u32,
+    pub category: String,
+    /// A seasonal item is only offered between `from` and `to` (either may be open).
+    #[serde(default)]
+    pub seasonal: bool,
+    /// YYYY-MM-DD in the shop's time.
+    #[serde(default)]
+    pub from: Option<String>,
+    #[serde(default)]
+    pub to: Option<String>,
+    /// The owner can hide an item without deleting it.
+    pub active: bool,
+    pub created_at: i64,
+}
+
+/// `hidden`, `active` (always offered), `in-season`, `upcoming` or `ended`.
+pub fn menu_state(item: &MenuItem, today: &str) -> &'static str {
+    if !item.active {
+        "hidden"
+    } else if !item.seasonal {
+        "active"
+    } else if item.from.as_deref().is_some_and(|f| today < f) {
+        "upcoming"
+    } else if item.to.as_deref().is_some_and(|t| today > t) {
+        "ended"
+    } else {
+        "in-season"
+    }
+}
+
+/// Can a customer order it today?
+pub fn orderable(item: &MenuItem, today: &str) -> bool {
+    matches!(menu_state(item, today), "active" | "in-season")
+}
+
+pub fn default_menu(now: i64) -> Vec<MenuItem> {
+    DEFAULT_MENU
         .iter()
-        .find(|(n, _)| *n == drink)
-        .ok_or_else(|| format!("unknown drink: {drink}"))?
-        .1;
+        .enumerate()
+        .map(|(i, (name, description, price, category))| MenuItem {
+            id: format!("menu_{i}"),
+            name: (*name).into(),
+            description: (*description).into(),
+            price_cents: *price,
+            category: (*category).into(),
+            seasonal: false,
+            from: None,
+            to: None,
+            active: true,
+            created_at: now + i as i64,
+        })
+        .collect()
+}
+
+/// Days since 1970-01-01 for a `YYYY-MM-DD` date, or `None` when it is not a real date.
+pub fn parse_date(s: &str) -> Option<i64> {
+    let b = s.as_bytes();
+    if b.len() != 10 || b[4] != b'-' || b[7] != b'-' {
+        return None;
+    }
+    let (y, m, d): (i64, i64, i64) =
+        (s[0..4].parse().ok()?, s[5..7].parse().ok()?, s[8..10].parse().ok()?);
+    let days_in = [
+        31,
+        if y % 4 == 0 && (y % 100 != 0 || y % 400 == 0) { 29 } else { 28 },
+        31,
+        30,
+        31,
+        30,
+        31,
+        31,
+        30,
+        31,
+        30,
+        31,
+    ];
+    if !(1..=12).contains(&m) || d < 1 || d > days_in[(m - 1) as usize] {
+        return None;
+    }
+    // Howard Hinnant's days_from_civil.
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = y.div_euclid(400);
+    let yoe = y - era * 400;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + d - 1;
+    Some(era * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468)
+}
+
+/// What an owner may put on the menu; the error is for a person.
+pub fn validate_menu(item: &MenuItem) -> Result<(), String> {
+    let name = item.name.trim();
+    if name.is_empty() || name.chars().count() > 60 {
+        return Err("a name of 1 to 60 characters is required".into());
+    }
+    if item.description.chars().count() > 140 {
+        return Err("the description can be at most 140 characters".into());
+    }
+    if !(50..=10_000).contains(&item.price_cents) {
+        return Err("the price must be between €0.50 and €100".into());
+    }
+    let cat = item.category.trim();
+    if cat.is_empty() || cat.chars().count() > 30 {
+        return Err("a category of 1 to 30 characters is required".into());
+    }
+    for (label, d) in [("from", &item.from), ("to", &item.to)] {
+        if let Some(d) = d {
+            if parse_date(d).is_none() {
+                return Err(format!("“{label}” must be a real date like 2026-12-01"));
+            }
+        }
+    }
+    if let (Some(f), Some(t)) = (&item.from, &item.to) {
+        if f > t {
+            return Err("the season cannot end before it starts".into());
+        }
+    }
+    if !item.seasonal && (item.from.is_some() || item.to.is_some()) {
+        return Err("only a seasonal item has season dates".into());
+    }
+    Ok(())
+}
+
+/// Price of one coffee in cents from its menu price. Unknown sizes and options are refused rather
+/// than priced at zero, so a typo in a client cannot give coffee away.
+pub fn unit_cents(base: u32, size: &str, mods: &[String]) -> Result<u32, String> {
     let extra =
         SIZES.iter().find(|(n, _)| *n == size).ok_or_else(|| format!("unknown size: {size}"))?.1;
     let mut total = base + extra;
@@ -278,8 +403,13 @@ pub struct ItemRequest {
     pub qty: Option<u32>,
 }
 
-/// Prices a cart: validated lines, the number of coffees and the total in cents.
-pub fn price_items(requests: &[ItemRequest]) -> Result<(Vec<OrderItem>, u32, u32), String> {
+/// Prices a cart against today's menu: validated lines, the number of coffees and the total in
+/// cents. A drink that is hidden or out of season is not on the menu.
+pub fn price_items(
+    requests: &[ItemRequest],
+    menu: &[MenuItem],
+    today: &str,
+) -> Result<(Vec<OrderItem>, u32, u32), String> {
     if requests.is_empty() {
         return Err("the order has no coffees".into());
     }
@@ -292,11 +422,17 @@ pub fn price_items(requests: &[ItemRequest]) -> Result<(Vec<OrderItem>, u32, u32
         }
         let size =
             r.size.clone().filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Regular".into());
-        let unit_cents = quote(r.drink.trim(), &size, &r.mods)?;
+        let name = r.drink.trim();
+        let base = menu
+            .iter()
+            .find(|m| m.name == name && orderable(m, today))
+            .ok_or_else(|| format!("{name} is not on the menu today"))?
+            .price_cents;
+        let unit_cents = unit_cents(base, &size, &r.mods)?;
         count += qty;
         price += unit_cents * qty;
         items.push(OrderItem {
-            drink: r.drink.trim().to_string(),
+            drink: name.to_string(),
             size,
             mods: r.mods.clone(),
             qty,
@@ -838,9 +974,19 @@ mod tests {
         ItemRequest { drink: drink.into(), size: None, mods: vec![], qty }
     }
 
+    const TODAY: &str = "2026-03-02";
+
+    fn menu() -> Vec<MenuItem> {
+        default_menu(0)
+    }
+
+    fn priced(requests: &[ItemRequest]) -> Result<(Vec<OrderItem>, u32, u32), String> {
+        price_items(requests, &menu(), TODAY)
+    }
+
     #[test]
     fn a_cart_is_priced_per_line_and_refuses_what_is_not_on_the_menu() {
-        let (items, count, price) = price_items(&[
+        let (items, count, price) = priced(&[
             ItemRequest {
                 drink: "Oat Flat White".into(),
                 size: Some("Large".into()),
@@ -853,15 +999,92 @@ mod tests {
         assert_eq!((count, price), (3, 2 * (420 + 60 + 50) + 300));
         assert_eq!(items[0].unit_cents, 530);
         assert_eq!(summary(&items), "Oat Flat White ×2, Double Espresso");
-        assert!(price_items(&[]).is_err());
-        assert!(price_items(&[req("Free Stuff", None)]).is_err());
-        assert!(price_items(&[req("Double Espresso", Some(0))]).is_err());
-        assert!(price_items(&[req("Double Espresso", Some(11))]).is_err());
-        assert!(price_items(&[
-            req("Double Espresso", Some(10)),
-            req("Ceremonial Matcha", Some(3))
-        ])
-        .is_err());
+        assert!(priced(&[]).is_err());
+        assert!(priced(&[req("Free Stuff", None)]).is_err());
+        assert!(priced(&[req("Double Espresso", Some(0))]).is_err());
+        assert!(priced(&[req("Double Espresso", Some(11))]).is_err());
+        assert!(
+            priced(&[req("Double Espresso", Some(10)), req("Ceremonial Matcha", Some(3))]).is_err()
+        );
+        let bad_size = ItemRequest { size: Some("Huge".into()), ..req("Double Espresso", None) };
+        assert!(priced(&[bad_size]).is_err());
+        let bad_mod =
+            ItemRequest { mods: vec!["Gold leaf".into()], ..req("Double Espresso", None) };
+        assert!(priced(&[bad_mod]).is_err());
+    }
+
+    fn seasonal(from: Option<&str>, to: Option<&str>) -> MenuItem {
+        MenuItem {
+            id: "s".into(),
+            name: "Gingerbread Latte".into(),
+            description: String::new(),
+            price_cents: 540,
+            category: "Seasonal".into(),
+            seasonal: true,
+            from: from.map(Into::into),
+            to: to.map(Into::into),
+            active: true,
+            created_at: 0,
+        }
+    }
+
+    #[test]
+    fn a_seasonal_item_is_orderable_only_inside_its_season_and_a_hidden_one_never() {
+        let s = seasonal(Some("2026-12-01"), Some("2027-01-06"));
+        assert_eq!(menu_state(&s, "2026-11-29"), "upcoming");
+        assert_eq!(menu_state(&s, "2026-12-01"), "in-season");
+        assert_eq!(menu_state(&s, "2027-01-06"), "in-season");
+        assert_eq!(menu_state(&s, "2027-01-07"), "ended");
+        assert!(
+            orderable(&s, "2026-12-24")
+                && !orderable(&s, "2026-11-29")
+                && !orderable(&s, "2027-02-01")
+        );
+        assert!(orderable(&seasonal(None, None), "2030-01-01"), "no dates means always in season");
+        let mut hidden = seasonal(None, None);
+        hidden.active = false;
+        assert_eq!((menu_state(&hidden, TODAY), orderable(&hidden, TODAY)), ("hidden", false));
+        assert_eq!(menu_state(&menu()[0], TODAY), "active");
+    }
+
+    #[test]
+    fn a_cart_cannot_hold_a_coffee_that_is_not_on_the_menu_today() {
+        let mut m = menu();
+        m.push(seasonal(Some("2026-12-01"), Some("2027-01-06")));
+        assert!(price_items(&[req("Gingerbread Latte", None)], &m, "2026-11-29").is_err());
+        let (_, _, price) =
+            price_items(&[req("Gingerbread Latte", Some(2))], &m, "2026-12-02").unwrap();
+        assert_eq!(price, 1080);
+    }
+
+    #[test]
+    fn menu_items_are_validated_for_a_person_to_read() {
+        let ok = seasonal(Some("2026-12-01"), Some("2027-01-06"));
+        assert!(validate_menu(&ok).is_ok());
+        let bad = |f: &dyn Fn(&mut MenuItem)| {
+            let mut m = ok.clone();
+            f(&mut m);
+            validate_menu(&m).unwrap_err()
+        };
+        assert!(bad(&|m| m.name = "  ".into()).contains("name"));
+        assert!(bad(&|m| m.price_cents = 10).contains("price"));
+        assert!(bad(&|m| m.price_cents = 99_999).contains("price"));
+        assert!(bad(&|m| m.category = String::new()).contains("category"));
+        assert!(bad(&|m| m.from = Some("2026-02-30".into())).contains("real date"));
+        assert!(bad(&|m| m.to = Some("tomorrow".into())).contains("real date"));
+        assert!(bad(&|m| m.to = Some("2026-11-30".into())).contains("before it starts"));
+        assert!(bad(&|m| m.seasonal = false).contains("seasonal"));
+        assert!(bad(&|m| m.description = "x".repeat(141)).contains("140"));
+    }
+
+    #[test]
+    fn dates_parse_to_day_numbers() {
+        assert_eq!(parse_date("1970-01-01"), Some(0));
+        assert_eq!(parse_date("2026-03-02"), Some(MON / 86_400));
+        assert_eq!(parse_date("2028-02-29").map(date_string), Some("2028-02-29".into()));
+        assert_eq!(parse_date("2027-02-29"), None);
+        assert_eq!(parse_date("2026-13-01"), None);
+        assert_eq!(parse_date("26-1-1"), None);
     }
 
     #[test]
@@ -870,8 +1093,7 @@ mod tests {
         assert_eq!(discount_cents(333, 10), 33);
         assert_eq!(discount_cents(420, 250), 420);
         let (items, _, _) =
-            price_items(&[req("Ceremonial Matcha", Some(2)), req("Double Espresso", None)])
-                .unwrap();
+            priced(&[req("Ceremonial Matcha", Some(2)), req("Double Espresso", None)]).unwrap();
         assert_eq!(free_coffee_cents(&items), 520);
         assert_eq!(free_coffee_cents(&[]), 0);
     }

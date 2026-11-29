@@ -10,8 +10,8 @@
     gate:       #gate #email #password #loginBtn #gateMsg #gateSignOut
                 first run: #setup (details) #setupName #setupEmail #setupPassword #setupBtn
     header:     #roleBadge #baristaLink #signOut
-    tabs:       #tabOverview #tabTrends #tabPromos #tabCustomers #tabStaff
-                (panels #viewOverview #viewTrends #viewPromos #viewCustomers #viewStaff)
+    tabs:       #tabOverview #tabTrends #tabMenu #tabPromos #tabCustomers #tabStaff
+                (panels #viewOverview #viewTrends #viewMenu #viewPromos #viewCustomers #viewStaff)
     overview:   #kpis (.stat) #funnel #drinks #timings #eventFeed #busMeta
     trends:     filters  #rangeToday #range7 #range30 (.chip, data-days)   #fDrink (select)
                          #fItems (.chip data-v: "" 1 2 3+)   #fWho (.chip data-v: all member guest)   #resetFilters
@@ -19,6 +19,11 @@
                 body     #trendSummary (.stat tiles) #hourTitle #hourChart (svg, .bar[data-hour] .bar.peak)
                          #heatmap (.hm-cell[data-wd][data-hour]) #itemsHist #drinkMix #dayPanel #dayStrip
                 empty    #trendEmpty #trendEmptyMsg #loadDemo #demoNote   #trendRefresh
+    menu:       form   #menuFormTitle #menuName #menuDesc #menuPrice (euros, decimal) #menuCategory (+ #menuCategories datalist)
+                       #menuSeasonal (checkbox) #menuSeasonBox #menuFrom #menuTo (date)  .seasonChip[data-fill]
+                       #menuSave #menuCancel (edit mode only)   #menuMsg (inline message)
+                list   #menuList  .menuGroup[data-category]  .menuItem[data-id][data-state]
+                       .menuEdit  .menuHide (Hide/Show)  .menuDelete   #menuEmpty   (delete asks via #confirmModal)
     promos:     #promoTitle #promoPercent (range) #promoPercentOut #pctMinus #pctPlus #promoDays #createPromo
                 #promoList  .promo[data-id][data-state]  .sendPromo  .endPromo  .promoResult
                 confirm modal: #confirmModal #confirmText #confirmYes #confirmNo
@@ -157,6 +162,50 @@
   .state.ended { background: rgba(181,163,149,.2); color: var(--muted); }
   .promo[data-state="ended"] { opacity: .6; }
 
+  /* menu */
+  .menu-layout { display: grid; grid-template-columns: minmax(340px, 440px) 1fr; gap: 16px; align-items: start; }
+  @media (max-width: 1000px) { .menu-layout { grid-template-columns: 1fr; } }
+  .menu-form .stack { gap: 14px; }
+  .menu-form textarea { background: var(--card-2); color: var(--text); border: 1px solid var(--border); border-radius: 10px; padding: 11px 14px; font-size: 15px; font-family: inherit; resize: vertical; min-height: 64px; width: 100%; }
+  .menu-form textarea:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+  .menu-form input, .menu-form select { width: 100%; }
+  .price-in { position: relative; }
+  .price-in span { position: absolute; left: 14px; top: 50%; transform: translateY(-50%); color: var(--muted); font-weight: 700; pointer-events: none; }
+  .price-in input { padding-left: 32px; }
+  .check { display: flex; align-items: center; gap: 12px; background: var(--card-2); border: 1px solid var(--border); border-radius: 12px; padding: 12px 14px; cursor: pointer; font-weight: 700; user-select: none; }
+  .check input { width: 20px; height: 20px; min-width: 0; accent-color: var(--accent); }
+  .check small { display: block; color: var(--muted); font-weight: 500; font-size: 12px; }
+  #menuSeasonBox { border: 1px dashed rgba(251,191,36,.55); border-radius: 12px; padding: 14px; display: flex; flex-direction: column; gap: 12px; background: rgba(251,191,36,.05); }
+  #menuSeasonBox .row { align-items: flex-end; }
+  .menu-form .btns { display: flex; gap: 10px; flex-wrap: wrap; }
+  #menuMsg { font-size: 14px; min-height: 20px; color: var(--warn); }
+  #menuMsg.ok { color: var(--ok); }
+  .menuGroup { margin-bottom: 20px; }
+  .menuGroup:last-child { margin-bottom: 0; }
+  .menuGroup > h3 { display: flex; align-items: baseline; gap: 10px; border-bottom: 1px solid var(--border); padding-bottom: 8px; margin-bottom: 12px; }
+  .menuGroup > h3 small { color: var(--muted); font-weight: 600; font-size: 12px; }
+  .menuItem { background: var(--card-2); border: 1px solid var(--border); border-radius: 14px; padding: 14px 18px; margin-bottom: 10px; display: grid; grid-template-columns: 1fr auto auto; gap: 8px 18px; align-items: center; }
+  .menuItem .mi-name { font-size: 18px; font-weight: 800; }
+  .menuItem .mi-desc { color: var(--muted); font-size: 14px; margin-top: 4px; line-height: 1.35; }
+  .menuItem .mi-price { font-size: 24px; font-weight: 900; color: var(--accent-2); font-variant-numeric: tabular-nums; }
+  .menuItem .mi-actions { display: flex; gap: 8px; flex-wrap: wrap; justify-content: flex-end; }
+  .menuItem .mi-actions button { padding: 8px 14px; font-size: 13px; }
+  @media (max-width: 1100px) { .menuItem { grid-template-columns: 1fr auto; } .menuItem .mi-actions { grid-column: 1 / -1; justify-content: flex-start; } }
+  .menuItem[data-state="in-season"] { border-color: rgba(251,191,36,.6); background: linear-gradient(135deg, rgba(251,191,36,.09), var(--card-2) 60%); }
+  .menuItem[data-state="hidden"], .menuItem[data-state="ended"] { opacity: .62; }
+  .menuItem.editing { outline: 2px solid var(--accent); }
+  .mchip { display: inline-block; padding: 3px 10px; border-radius: 99px; font-size: 12px; font-weight: 800; letter-spacing: .3px; margin-left: 10px; vertical-align: middle; white-space: nowrap; }
+  .mchip.active { background: rgba(74,222,128,.18); color: var(--ok); }
+  .mchip.hidden-c { background: rgba(181,163,149,.2); color: var(--muted); }
+  .mchip.in-season { background: rgba(251,191,36,.2); color: var(--warn); }
+  .mchip.upcoming { background: rgba(96,165,250,.2); color: var(--info); }
+  .mchip.ended { background: rgba(181,163,149,.2); color: var(--muted); }
+  #viewMenu .panel-head { margin-bottom: 16px; }
+  #menuSeasonBox .chips { flex-wrap: nowrap; align-self: flex-start; }
+  #menuSeasonBox .chip { padding: 8px 11px; font-size: 13px; }
+  .menu-legend { display: flex; flex-wrap: wrap; gap: 6px 4px; align-items: center; font-size: 12px; color: var(--muted); }
+  .menu-legend .mchip { margin-left: 0; }
+
   /* tables */
   table { width: 100%; border-collapse: collapse; font-size: 15px; }
   th { text-align: left; font-size: 12px; text-transform: uppercase; letter-spacing: .5px; color: var(--muted); padding: 10px 12px; border-bottom: 1px solid var(--border); }
@@ -214,6 +263,7 @@
   <nav class="tabs">
     <button id="tabOverview" class="active" type="button" data-tab="Overview">Overview</button>
     <button id="tabTrends" type="button" data-tab="Trends">Trends</button>
+    <button id="tabMenu" type="button" data-tab="Menu">Menu</button>
     <button id="tabPromos" type="button" data-tab="Promos">Promos</button>
     <button id="tabCustomers" type="button" data-tab="Customers">Customers</button>
     <button id="tabStaff" type="button" data-tab="Staff">Staff</button>
@@ -311,6 +361,54 @@
       </div>
 
       <div id="dayPanel" class="panel hidden"><h2>Orders per day</h2><div id="dayStrip"></div></div>
+    </div>
+  </section>
+
+  <!-- MENU -->
+  <section id="viewMenu" class="hidden">
+    <div class="menu-layout">
+      <div class="panel menu-form">
+        <h2 id="menuFormTitle">Add a coffee</h2>
+        <div class="stack">
+          <div class="field"><label for="menuName">Name</label><input id="menuName" maxlength="60" placeholder="e.g. Pumpkin Spice Latte" autocomplete="off" /></div>
+          <div class="field"><label for="menuDesc">Description <span style="text-transform:none;letter-spacing:0;font-weight:500">(optional)</span></label><textarea id="menuDesc" maxlength="200" placeholder="A line customers will see on the kiosk"></textarea></div>
+          <div class="row" style="align-items:flex-end;flex-wrap:nowrap">
+            <div class="field" style="flex:1"><label for="menuPrice">Price</label><div class="price-in"><span>€</span><input id="menuPrice" inputmode="decimal" placeholder="4.50" autocomplete="off" /></div></div>
+            <div class="field" style="flex:1.3"><label for="menuCategory">Category</label><input id="menuCategory" list="menuCategories" placeholder="Coffee" autocomplete="off" /><datalist id="menuCategories"><option value="Coffee"></option></datalist></div>
+          </div>
+          <label class="check" for="menuSeasonal"><input id="menuSeasonal" type="checkbox" /><span>🍂 Seasonal<small>Only on the menu between two dates</small></span></label>
+          <div id="menuSeasonBox" class="hidden">
+            <div class="row">
+              <div class="field"><label for="menuFrom">From</label><input id="menuFrom" type="date" /></div>
+              <div class="field"><label for="menuTo">Until</label><input id="menuTo" type="date" /></div>
+            </div>
+            <div class="chips" aria-label="Quick dates">
+              <button class="chip seasonChip" type="button" data-fill="month">This month</button>
+              <button class="chip seasonChip" type="button" data-fill="30">Next 30 days</button>
+              <button class="chip seasonChip" type="button" data-fill="winter">Winter (Dec–Feb)</button>
+            </div>
+            <div class="muted">Leave a date empty for an open end. Outside these dates the coffee disappears from the kiosk by itself.</div>
+          </div>
+          <div class="btns">
+            <button id="menuSave" class="primary" type="button">Add to menu</button>
+            <button id="menuCancel" class="secondary hidden" type="button">Cancel</button>
+          </div>
+          <div id="menuMsg" role="status"></div>
+        </div>
+      </div>
+      <div class="panel">
+        <div class="panel-head">
+          <h2>On your menu <span class="muted" id="menuCount"></span></h2>
+          <div class="menu-legend" aria-label="Legend">
+            <span class="mchip active">On the menu</span>
+            <span class="mchip in-season">🍂 Seasonal · in season</span>
+            <span class="mchip upcoming">Starts soon</span>
+            <span class="mchip hidden-c">Hidden / ended</span>
+          </div>
+        </div>
+        <div id="menuList"></div>
+        <div id="menuEmpty" class="empty hidden"><div class="big">☕</div><p>Nothing on the menu yet. Add your first coffee on the left, then try a seasonal one.</p></div>
+      </div>
     </div>
   </section>
 
@@ -492,7 +590,7 @@ async function setupShop() {
 
 function switchTab(name) {
   activeTab = name;
-  ["Overview", "Trends", "Promos", "Customers", "Staff"].forEach((t) => {
+  ["Overview", "Trends", "Menu", "Promos", "Customers", "Staff"].forEach((t) => {
     $("view" + t).classList.toggle("hidden", t !== name);
     $("tab" + t).classList.toggle("active", t === name);
   });
@@ -503,6 +601,7 @@ function switchTab(name) {
 function refreshActive(force = true) {
   if (activeTab === "Overview") return loadOverview();
   if (activeTab === "Trends") return !force && Date.now() - lastTrendAt < 29000 ? Promise.resolve() : loadTrends();
+  if (activeTab === "Menu") return loadMenu();
   if (activeTab === "Promos") return loadPromos();
   if (activeTab === "Customers") return loadCustomers();
   return loadStaff();
@@ -600,17 +699,27 @@ function syncFilterUi() {
   setOn($("hourMetric"), (c) => c.dataset.m === trendMetric);
 }
 
+// Every coffee ever offered, hidden and out-of-season ones too: old orders still count in the trends.
+function fillDrinkSelect(names) {
+  const sel = $("fDrink");
+  const uniq = Array.from(new Set(names));
+  sel.innerHTML = `<option value="">All coffees</option>` + uniq.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
+  sel.value = trendF.drink;
+}
+
 async function loadMenuDrinks() {
   if (menuLoaded) return;
   let names = ["Oat Flat White", "Double Espresso", "Iced Caramel Latte", "Pour-Over Single Origin", "Ceremonial Matcha"];
   try {
-    const r = await fetch("/api/menu");
-    const d = await r.json();
-    if (r.ok && d.drinks && d.drinks.length) names = d.drinks.map((x) => x.name);
+    const r = await api("/api/menu/all");
+    if (r.ok && r.d.items && r.d.items.length) names = r.d.items.map((x) => x.name);
+    else {
+      const p = await fetch("/api/menu");
+      const d = await p.json();
+      if (p.ok && d.drinks && d.drinks.length) names = d.drinks.map((x) => x.name);
+    }
   } catch (_) {}
-  const sel = $("fDrink");
-  sel.innerHTML = `<option value="">All coffees</option>` + names.map((n) => `<option value="${esc(n)}">${esc(n)}</option>`).join("");
-  sel.value = trendF.drink;
+  fillDrinkSelect(names);
   menuLoaded = true;
 }
 
@@ -884,6 +993,159 @@ async function endPromo(id) {
   await loadPromos();
 }
 
+/* ---------- menu ---------- */
+let menuItems = [];
+let menuEditId = null;
+const STATE_RANK = { "in-season": 0, active: 1, upcoming: 2, hidden: 3, ended: 4 };
+const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+
+function fmtDay(iso) {
+  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(iso || "");
+  if (!m) return "";
+  const y = Number(m[1]);
+  return `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]}${y === new Date().getFullYear() ? "" : " " + y}`;
+}
+
+function stateChip(it) {
+  switch (it.state) {
+    case "in-season": return `<span class="mchip in-season">🍂 Seasonal${it.to ? " · until " + esc(fmtDay(it.to)) : ""}</span>`;
+    case "upcoming": return `<span class="mchip upcoming">Starts ${esc(fmtDay(it.from))}</span>`;
+    case "ended": return `<span class="mchip ended">Season ended ${esc(fmtDay(it.to))}</span>`;
+    case "hidden": return `<span class="mchip hidden-c">Hidden</span>`;
+    default: return `<span class="mchip active">On the menu</span>`;
+  }
+}
+
+function renderMenu() {
+  $("menuCount").textContent = menuItems.length ? `${menuItems.length} item${menuItems.length === 1 ? "" : "s"}` : "";
+  $("menuEmpty").classList.toggle("hidden", menuItems.length > 0);
+  const groups = {};
+  menuItems.forEach((it) => { (groups[it.category || "Coffee"] = groups[it.category || "Coffee"] || []).push(it); });
+  const cats = Object.keys(groups).sort((a, b) => a.localeCompare(b));
+  $("menuList").innerHTML = cats.map((cat) => {
+    const items = groups[cat].slice().sort((a, b) => (STATE_RANK[a.state] ?? 1) - (STATE_RANK[b.state] ?? 1) || String(a.name).localeCompare(String(b.name)));
+    return `<div class="menuGroup" data-category="${esc(cat)}"><h3>${esc(cat)} <small>${items.length}</small></h3>${items.map((it) => `
+      <div class="menuItem${menuEditId === it.id ? " editing" : ""}" data-id="${esc(it.id)}" data-state="${esc(it.state)}">
+        <div><div><span class="mi-name">${esc(it.name)}</span>${stateChip(it)}</div>${it.description ? `<div class="mi-desc">${esc(it.description)}</div>` : ""}</div>
+        <div class="mi-price">€${money(it.priceCents)}</div>
+        <div class="mi-actions">
+          <button class="secondary menuEdit" type="button" data-id="${esc(it.id)}">Edit</button>
+          <button class="secondary menuHide" type="button" data-id="${esc(it.id)}">${it.active === false || it.state === "hidden" ? "Show" : "Hide"}</button>
+          <button class="danger menuDelete" type="button" data-id="${esc(it.id)}">Delete</button>
+        </div>
+      </div>`).join("")}</div>`;
+  }).join("");
+  const known = Array.from(new Set(["Coffee"].concat(menuItems.map((i) => i.category).filter(Boolean))));
+  $("menuCategories").innerHTML = known.map((c) => `<option value="${esc(c)}"></option>`).join("");
+}
+
+async function loadMenu() {
+  const r = await api("/api/menu/all");
+  if (!r.ok) { menuItems = []; renderMenu(); return setMenuMsg(r.status === 403 ? "The menu is for owners only." : "Could not load the menu. Try again.", false); }
+  menuItems = (r.d && r.d.items) || [];
+  renderMenu();
+  fillDrinkSelect(menuItems.map((i) => i.name));
+  menuLoaded = true;
+}
+
+function setMenuMsg(msg, ok) {
+  const el = $("menuMsg");
+  el.textContent = msg || "";
+  el.classList.toggle("ok", !!ok);
+}
+
+const isoDay = (d) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`;
+
+function fillSeason(kind) {
+  const now = new Date(), y = now.getFullYear(), m = now.getMonth();
+  let from, to;
+  if (kind === "month") { from = new Date(y, m, 1); to = new Date(y, m + 1, 0); }
+  else if (kind === "30") { from = now; to = new Date(y, m, now.getDate() + 29); }
+  else if (m <= 1) { from = now; to = new Date(y, 2, 0); }          // already winter: today to the end of February
+  else { from = new Date(y, 11, 1); to = new Date(y + 1, 2, 0); }   // the coming (or current) Dec–Feb
+  $("menuFrom").value = isoDay(from);
+  $("menuTo").value = isoDay(to);
+}
+
+function syncSeasonBox() { $("menuSeasonBox").classList.toggle("hidden", !$("menuSeasonal").checked); }
+
+function resetMenuForm() {
+  menuEditId = null;
+  $("menuName").value = $("menuDesc").value = $("menuPrice").value = $("menuCategory").value = $("menuFrom").value = $("menuTo").value = "";
+  $("menuSeasonal").checked = false;
+  syncSeasonBox();
+  $("menuFormTitle").textContent = "Add a coffee";
+  $("menuSave").textContent = "Add to menu";
+  $("menuCancel").classList.add("hidden");
+  setMenuMsg("");
+  renderMenu();
+}
+
+function editMenuItem(id) {
+  const it = menuItems.find((x) => x.id === id);
+  if (!it) return;
+  menuEditId = id;
+  $("menuName").value = it.name || "";
+  $("menuDesc").value = it.description || "";
+  $("menuPrice").value = money(it.priceCents);
+  $("menuCategory").value = it.category || "";
+  $("menuSeasonal").checked = !!it.seasonal;
+  $("menuFrom").value = it.from || "";
+  $("menuTo").value = it.to || "";
+  syncSeasonBox();
+  $("menuFormTitle").textContent = `Edit ${it.name}`;
+  $("menuSave").textContent = "Save changes";
+  $("menuCancel").classList.remove("hidden");
+  setMenuMsg("");
+  renderMenu();
+  $("menuName").focus();
+}
+
+async function saveMenuItem() {
+  const name = $("menuName").value.trim();
+  const price = Number($("menuPrice").value.trim().replace(",", "."));
+  if (!name) return setMenuMsg("Give the coffee a name.", false);
+  if (!isFinite(price) || price <= 0) return setMenuMsg("Enter a price, like 4.50.", false);
+  const seasonal = $("menuSeasonal").checked;
+  const from = seasonal ? $("menuFrom").value || null : null, to = seasonal ? $("menuTo").value || null : null;
+  if (from && to && from > to) return setMenuMsg("The season must start before it ends.", false);
+  const body = {
+    name, description: $("menuDesc").value.trim(), priceCents: Math.round(price * 100),
+    category: $("menuCategory").value.trim() || "Coffee", seasonal, from, to,
+  };
+  const editing = menuEditId;
+  const r = await api(editing ? `/api/menu/${editing}` : "/api/menu", { method: "POST", body: JSON.stringify(body) });
+  if (!r.ok) return setMenuMsg(r.status === 409 ? "That name is already on the menu." : r.d.error || "Could not save that coffee.", false);
+  menuLoaded = false;
+  toast(editing ? `${name} updated` : `${name} added to the menu`);
+  resetMenuForm();
+  setMenuMsg(editing ? `Saved ${name}.` : `${name} is on the menu.`, true);
+  await loadMenu();
+}
+
+async function toggleMenuItem(id) {
+  const it = menuItems.find((x) => x.id === id);
+  if (!it) return;
+  const hide = !(it.active === false || it.state === "hidden");
+  const r = await api(`/api/menu/${id}`, { method: "POST", body: JSON.stringify({ active: !hide }) });
+  if (!r.ok) return toast(r.d.error || "Could not change that coffee");
+  menuLoaded = false;
+  toast(hide ? `${it.name} hidden from the kiosk` : `${it.name} is back on the menu`);
+  await loadMenu();
+}
+
+async function deleteMenuItem(id) {
+  const it = menuItems.find((x) => x.id === id);
+  if (!it) return;
+  if (!(await confirmDialog(`Delete ${it.name}? Orders already placed keep their prices.`, "Delete"))) return;
+  const r = await api(`/api/menu/${id}/delete`, { method: "POST", body: "{}" });
+  if (!r.ok) return toast(r.d.error || "Could not delete that coffee");
+  if (menuEditId === id) resetMenuForm();
+  menuLoaded = false;
+  toast(`${it.name} deleted`);
+  await loadMenu();
+}
+
 /* ---------- customers ---------- */
 function renderCustomers() {
   const q = $("customerSearch").value.trim().toLowerCase();
@@ -949,6 +1211,16 @@ $("hourMetric").addEventListener("click", (e) => {
 $("resetFilters").addEventListener("click", () => setFilter(Object.assign({}, TREND_DEFAULT)));
 $("trendRefresh").addEventListener("click", () => loadTrends().catch(() => {}));
 $("loadDemo").addEventListener("click", loadDemo);
+$("menuSeasonal").addEventListener("change", () => { syncSeasonBox(); if ($("menuSeasonal").checked && !$("menuFrom").value && !$("menuTo").value) fillSeason("30"); });
+document.querySelectorAll(".seasonChip").forEach((c) => c.addEventListener("click", () => fillSeason(c.dataset.fill)));
+$("menuSave").addEventListener("click", saveMenuItem);
+$("menuCancel").addEventListener("click", resetMenuForm);
+$("menuName").addEventListener("keydown", (e) => { if (e.key === "Enter") $("menuPrice").focus(); });
+$("menuPrice").addEventListener("keydown", (e) => { if (e.key === "Enter") saveMenuItem(); });
+$("menuList").addEventListener("click", (e) => {
+  const ed = e.target.closest(".menuEdit"), hd = e.target.closest(".menuHide"), dl = e.target.closest(".menuDelete");
+  if (ed) editMenuItem(ed.dataset.id); else if (hd) toggleMenuItem(hd.dataset.id); else if (dl) deleteMenuItem(dl.dataset.id);
+});
 $("customerSearch").addEventListener("input", renderCustomers);
 $("addStaff").addEventListener("click", addStaff);
 $("staffRole").addEventListener("change", () => { $("addStaff").textContent = $("staffRole").value === "owner" ? "Add owner" : "Add barista"; });

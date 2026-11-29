@@ -256,15 +256,20 @@ async function login() {
 }
 
 async function loadMenu() {
-  let names = FALLBACK_DRINKS;
+  let drinks = FALLBACK_DRINKS.map((name) => ({ name }));
   try {
     const r = await fetch("/api/menu");
     const d = await r.json();
-    if (d.drinks && d.drinks.length) names = d.drinks.map((x) => x.name);
+    if (d.drinks && d.drinks.length) drinks = d.drinks;
   } catch (e) {}
-  const opts = names.map((n) => `<option>${esc(n)}</option>`).join("");
-  $("walkinDrink").innerHTML = opts;
+  const sel = $("walkinDrink"), keep = sel.value;
+  sel.innerHTML = drinks
+    .map((d) => `<option value="${esc(d.name)}">${esc(d.name)}${d.priceCents ? " · €" + (d.priceCents / 100).toFixed(2) : ""}</option>`)
+    .join("");
+  if (drinks.some((d) => d.name === keep)) sel.value = keep;
 }
+
+setInterval(loadMenu, 5 * 60 * 1000); // the owner can change the menu any time
 
 const money = (c) => (c / 100).toFixed(2);
 
