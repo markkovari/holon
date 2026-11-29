@@ -53,12 +53,25 @@
 //                                                                  "not you?": unbinds the order, reprices it, fresh QR
 //             POST /api/kiosk/pair/{id}/close                   (kiosk) → {ok}   the screen closed; binding frozen
 //
-//   ordering  GET  /api/menu                                    → {drinks:[{name,priceCents}],
-//                                                                  sizes:[{name,extraCents}], mods:[{name,extraCents}]}
-//             POST /api/orders {items:[{drink,size?,mods?,qty?}], name?, promoId?, freeCoffee?}
+//   menu      GET  /api/menu                                    → {drinks:[{id,name,description,priceCents,category,
+//                                                                  seasonal,until?}], sizes:[{name,extraCents}],
+//                                                                  mods:[{name,extraCents}]}   public; ONLY what can be
+//                                                                  ordered today (active, and in season if seasonal)
+//             GET  /api/menu/all                       (owner)    → {items:[item]}  every item with its state
+//             POST /api/menu {name,description?,priceCents,category?,seasonal?,from?,to?}
+//                                                       (owner)    → 201 {item}      409 when the name is taken
+//             POST /api/menu/{id} {…any of the same fields, active?}   (owner) → {item}   edit, hide (active:false)
+//             POST /api/menu/{id}/delete               (owner)    → {ok}   orders already placed keep their prices
+//                 item = {id, name, description, priceCents, category, seasonal, from, to, active, state}
+//                 state = "active" | "hidden" | "in-season" | "upcoming" | "ended"; from/to are YYYY-MM-DD (shop
+//                 time), either may be null; a seasonal item with no dates is just always in season.
+//                 A shop that has never edited its menu starts with five coffees (seeded on first use).
+//
+//   ordering  POST /api/orders {items:[{drink,size?,mods?,qty?}], name?, promoId?, freeCoffee?}
 //                                                    (Bearer optional)  → 201 {order, bind}
 //                                                                  qty 1..10 per item, at most 12 coffees per order.
-//                                                                  staff Bearer = walk-in (a guest order)
+//                                                                  staff Bearer = walk-in (a guest order). A drink that is
+//                                                                  not on today's menu (hidden, out of season) is a 400.
 //             GET  /api/orders/{id}/status                      → {orderNumber, status, approved, boundTo?, chargeCents}
 //                                                                  public, the kiosk polls it
 //
@@ -94,7 +107,7 @@
 // Bind JSON: {id, phoneUrl, qrSvg, expiresAt, ttlSecs}.
 //
 // Trends (GET /api/analytics/trends). Filters: days (1..90, default 7, window ending now); drink (an exact
-// menu name: orders containing it, and the coffee counts become that drink's); items ("1", "2", "3+": coffees
+// menu name, current or past: orders containing it, and the coffee counts become that drink's); items ("1", "2", "3+": coffees
 // per order); who ("all"|"member"|"guest"). Times use config `utc-offset-minutes` (default 0); the shop's
 // `opening-hour` (7) and `closing-hour` (18) bound the hour axis, widened to any hour that has orders.
 //   → { filters, openHour, closeHour, utcOffsetMinutes,

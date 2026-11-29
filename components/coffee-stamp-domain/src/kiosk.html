@@ -8,7 +8,8 @@
   Customer kiosk. Served at GET /. Vanilla JS, no assets. Contract: wit/coffee.wit.
   Stable ids / hooks for the screen recorder:
     header         #brand  #inboxBtn (+ #inboxBadge)  #signInBtn  #signOutBtn  #idleNote
-    menu           #menu .drink[data-drink]   #sizes .size[data-size]   #mods .mod[data-mod]
+    menu           #menu (grouped by category: .cat > h3.catName + .catGrid) .drink[data-drink] (.badge when seasonal)
+                   #sizes .size[data-size]   #mods .mod[data-mod]
                    (tapping a drink adds one coffee to the cart and makes that line the active one;
                     size and extras apply to the active line, one coffee at a time)
     order panel    #cart (the whole panel)  #banner (who the order is for: member / guest, #bannerSignIn)
@@ -57,11 +58,27 @@
   .optrow { display: flex; flex-wrap: wrap; gap: 8px 44px; }
   .optrow > section { margin-bottom: 24px; }
 
-  #menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
-  .drink { min-height: 124px; padding: 16px 18px; border-radius: 26px; background: var(--card); border: 3px solid var(--border);
-           text-align: left; display: flex; flex-direction: column; justify-content: space-between; transition: transform .12s, border-color .12s, background .12s; }
-  .drink b { font-size: 32px; line-height: 1.15; }
-  .drink span { font-size: 26px; color: var(--accent-2); font-weight: 700; }
+  /* The menu is owner-managed: any number of drinks in categories. The area scrolls, the page does not. */
+  #menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 18px 24px; align-content: start; flex: 1 1 auto; min-height: 260px; overflow-y: auto; padding: 2px 8px 2px 2px; overscroll-behavior: contain; }
+  #leftCol { display: flex; flex-direction: column; height: calc(100vh - 180px); min-height: 640px; }
+  #leftCol > section { flex: 0 0 auto; }
+  #leftCol > section.menuSec { flex: 1 1 auto; min-height: 0; display: flex; flex-direction: column; margin-bottom: 14px; }
+  #leftCol .optrow > section { margin-bottom: 0; }
+  #leftCol .optrow { gap: 0 30px; flex-wrap: nowrap; }
+  #leftCol .optrow .row { gap: 10px; flex-wrap: nowrap; }
+  #leftCol .seg, #leftCol .mod { min-height: 60px; padding: 0 18px; font-size: 24px; border-radius: 18px; white-space: nowrap; }
+  #leftCol h2 { margin-bottom: 10px; font-size: 22px; }
+  #leftCol #usualRow .usual { min-height: 0; padding-top: 10px; padding-bottom: 10px; }
+  .cat h3 { margin: 0 0 10px; font-size: 22px; font-weight: 700; color: var(--muted); letter-spacing: 1.5px; text-transform: uppercase; }
+  .catGrid { display: grid; grid-template-columns: 1fr; gap: 12px; }
+  .drink { min-height: 118px; padding: 14px 18px; border-radius: 26px; background: var(--card); border: 3px solid var(--border); color: inherit;
+           text-align: left; display: flex; flex-direction: column; gap: 4px; transition: transform .12s, border-color .12s, background .12s; }
+  .drink b { font-size: 30px; line-height: 1.15; overflow-wrap: anywhere; }
+  .drink .desc { font-size: 19px; line-height: 1.25; color: var(--muted); font-style: normal; font-weight: 400;
+                 display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .drink .foot { margin-top: auto; display: flex; align-items: center; justify-content: space-between; gap: 10px; flex-wrap: wrap; }
+  .drink .price { font-size: 26px; color: var(--accent-2); font-weight: 700; }
+  .drink .badge { font-size: 17px; font-weight: 700; font-style: normal; padding: 3px 10px; border-radius: 999px; background: #3a2a12; border: 2px solid #8a5a1c; color: #ffd08a; white-space: nowrap; }
   .drink:hover { border-color: var(--accent); }
   .drink:active { transform: scale(.98); }
   .drink[aria-pressed="true"] { background: linear-gradient(160deg, #6b4220, #3b2616); border-color: var(--accent-2); }
@@ -188,8 +205,13 @@
     #cart { position: static; }
     #brand { font-size: 30px; } #brand small { font-size: 18px; }
     .hbtn { min-height: 72px; padding: 0 20px; font-size: 22px; }
-    #menu { grid-template-columns: repeat(2, 1fr); gap: 12px; }
-    .drink { min-height: 120px; } .drink b { font-size: 26px; } .drink span { font-size: 22px; }
+    #leftCol { height: auto; min-height: 0; }
+    #leftCol > section.menuSec { display: block; }
+    #menu { max-height: 56vh; padding-right: 4px; }
+    .catGrid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+    .drink { min-height: 110px; } .drink b { font-size: 24px; overflow-wrap: anywhere; } .drink .price { font-size: 22px; } .drink .desc { font-size: 17px; }
+    #leftCol .optrow { flex-wrap: wrap; } #leftCol .optrow .row { flex-wrap: wrap; }
+    #leftCol .seg, #leftCol .mod { min-height: 72px; padding: 0 20px; font-size: 24px; }
     .seg, .mod, .offer { padding: 0 20px; font-size: 24px; }
     .big { font-size: 32px; min-height: 96px; }
     .paths { grid-template-columns: 1fr; }
@@ -217,9 +239,9 @@
   </header>
 
   <main>
-    <div>
+    <div id="leftCol">
       <section id="usualWrap" class="hidden" aria-labelledby="h-usual"><h2 id="h-usual">Order again</h2><div id="usualRow"></div></section>
-      <section aria-labelledby="h-drink"><h2 id="h-drink">1 · Pick your drink</h2><div id="menu" role="group" aria-label="Drinks"></div></section>
+      <section class="menuSec" aria-labelledby="h-drink"><h2 id="h-drink">1 · Pick your drink</h2><div id="menu" role="group" aria-label="Drinks"></div></section>
       <div class="optrow">
         <section aria-labelledby="h-size"><h2 id="h-size">2 · Size</h2><div id="sizes" class="row" role="group" aria-label="Size"></div></section>
         <section aria-labelledby="h-mods"><h2 id="h-mods">3 · Make it yours</h2><div id="mods" class="row" role="group" aria-label="Extras"></div></section>
@@ -383,15 +405,44 @@
     renderCart();
   }
 
+  // "2026-12-31" -> "31 Dec"
+  const shortDate = (iso) => {
+    const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(iso || ""); if (!m) return "";
+    return new Date(+m[1], +m[2] - 1, +m[3]).toLocaleDateString("en-GB", { day: "numeric", month: "short" });
+  };
+
   function renderMenu() {
-    $("menu").innerHTML = S.menu.drinks.map((d) =>
-      `<button class="drink" data-drink="${esc(d.name)}" aria-pressed="false"><b>${esc(d.name)}</b><span>${eur(d.priceCents)}</span></button>`).join("");
+    // categories in first-seen order; seasonal drinks first inside their category
+    const cats = new Map();
+    for (const d of S.menu.drinks) { const c = d.category || "Coffee"; if (!cats.has(c)) cats.set(c, []); cats.get(c).push(d); }
+    $("menu").innerHTML = [...cats].map(([cat, drinks]) =>
+      `<div class="cat"><h3 class="catName">${esc(cat)}</h3><div class="catGrid">` +
+      [...drinks].sort((a, b) => Number(!!b.seasonal) - Number(!!a.seasonal)).map((d) => {
+        const until = d.seasonal && d.until ? ` · until ${esc(shortDate(d.until))}` : "";
+        return `<button class="drink" data-drink="${esc(d.name)}" aria-pressed="false"><b>${esc(d.name)}</b>` +
+          (d.description ? `<em class="desc">${esc(d.description)}</em>` : "") +
+          `<span class="foot"><span class="price">${eur(d.priceCents)}</span>${d.seasonal ? `<i class="badge">🍂 Seasonal${until}</i>` : ""}</span></button>`;
+      }).join("") + `</div></div>`).join("");
     $("sizes").innerHTML = S.menu.sizes.map((s) =>
       `<button class="seg size" data-size="${esc(s.name)}" aria-pressed="false">${esc(s.name)}${s.extraCents ? `<small>+${eur(s.extraCents)}</small>` : ""}</button>`).join("");
     $("mods").innerHTML = S.menu.mods.map((m) =>
       `<button class="mod" data-mod="${esc(m.name)}" aria-pressed="false">${esc(m.name)}<small>+${eur(m.extraCents)}</small></button>`).join("");
     renderCart();
   }
+
+  // The owner can change the menu any time: re-read it, and drop cart lines that are no longer on it.
+  async function refreshMenu() {
+    let fresh;
+    try { fresh = await api("/api/menu", { anon: true }); } catch { return; }
+    S.menu = fresh;
+    const gone = [];
+    S.cart = S.cart.filter((l) => { const ok = !!drinkOf(l.drink); if (!ok) gone.push(l.drink); return ok; });
+    S.active = Math.min(S.active, S.cart.length - 1);
+    renderMenu();
+    if (S.orders) renderUsual();
+    [...new Set(gone)].forEach((n) => toast(`${n} is no longer available`, true));
+  }
+  setInterval(refreshMenu, 5 * 60 * 1000);
 
   function renderBanner() {
     const el = $("banner");
@@ -475,7 +526,7 @@
       const res = await api("/api/orders", { method: "POST", body });
       resetCart(); showConfirm(res.order, res.bind);
       if (S.token) refreshMember();
-    } catch (e) { toast(e.message, true); }
+    } catch (e) { toast(e.message, true); refreshMenu(); }
     finally { S.busy = false; renderCart(); }
   });
 
@@ -571,6 +622,7 @@
     clearInterval(pollT); clearTimeout(confirmIdleT); clearTimeout(pickedT); pickedT = 0; stopBind();
     if (C.bind?.id && !$("confirm").classList.contains("hidden")) api(`/api/kiosk/pair/${encodeURIComponent(C.bind.id)}/close`, { method: "POST", anon: true, keepalive: true }).catch(() => {});
     $("confirm").classList.add("hidden"); C.bind = null; C.id = null;
+    refreshMenu();
   }
 
   // "Not you?": the order goes back to a guest order with a fresh QR
