@@ -277,15 +277,15 @@
 
     <div class="queue-board">
       <div class="q-col">
-        <h3><span>Queued</span><span class="badge queued" id="cntQueued">0</span></h3>
+        <h3><span>Queued <small class="muted" id="avgQueued"></small></span><span class="badge queued" id="cntQueued">0</span></h3>
         <div id="colQueued"></div>
       </div>
       <div class="q-col">
-        <h3><span>Brewing</span><span class="badge brewing" id="cntBrewing">0</span></h3>
+        <h3><span>Brewing <small class="muted" id="avgBrewing"></small></span><span class="badge brewing" id="cntBrewing">0</span></h3>
         <div id="colBrewing"></div>
       </div>
       <div class="q-col">
-        <h3><span>Ready for Pickup</span><span class="badge ready" id="cntReady">0</span></h3>
+        <h3><span>Ready for Pickup <small class="muted" id="avgReady"></small></span><span class="badge ready" id="cntReady">0</span></h3>
         <div id="colReady"></div>
       </div>
     </div>
@@ -346,6 +346,11 @@
         <button class="secondary sm" onclick="loadAnalytics()">Refresh Telemetry</button>
       </div>
       <div id="analyticsKpis" class="stats"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Average Time per Order State</h2>
+      <div id="stateTimingsChart" class="muted">Complete orders to measure per-stage dwell times.</div>
     </div>
 
     <div class="two-col">
@@ -546,9 +551,13 @@ async function loadQueue() {
   const r = await fetch("/api/orders");
   const d = await r.json();
   const active = d.counts.queued + d.counts.brewing + d.counts.ready;
+  const t = d.stateTimings || { avgQueuedSecs: 0, avgBrewingSecs: 0, avgReadySecs: 0, avgPrepSecs: 0, avgTotalSecs: 0 };
   document.getElementById("queueBadge").textContent = active;
   document.getElementById("queueMeta").textContent =
-    `${active} active · ${d.counts.pickedUp} completed · avg prep ${d.avgPrepSecs}s`;
+    `${active} active · ${d.counts.pickedUp} completed · avg queued ${t.avgQueuedSecs}s · brewing ${t.avgBrewingSecs}s · ready ${t.avgReadySecs}s`;
+  document.getElementById("avgQueued").textContent = `· avg ${t.avgQueuedSecs}s`;
+  document.getElementById("avgBrewing").textContent = `· avg ${t.avgBrewingSecs}s`;
+  document.getElementById("avgReady").textContent = `· avg ${t.avgReadySecs}s`;
   document.getElementById("cntQueued").textContent = d.counts.queued;
   document.getElementById("cntBrewing").textContent = d.counts.brewing;
   document.getElementById("cntReady").textContent = d.counts.ready;
@@ -698,6 +707,21 @@ async function loadAnalytics() {
     <div class="stat"><b>${a.kpis.avgPrepSecs}s</b><span>Avg Prep Time</span></div>
     <div class="stat"><b>${a.bus.totalPublished}</b><span>Bus Events</span></div>
   `;
+
+  const st = a.stateTimings || { avgQueuedSecs: 0, avgBrewingSecs: 0, avgReadySecs: 0, avgPrepSecs: 0, avgTotalSecs: 0 };
+  const stages = [
+    { label: "Queued (wait for barista)", secs: st.avgQueuedSecs, cls: "" },
+    { label: "Brewing (active prep)", secs: st.avgBrewingSecs, cls: "" },
+    { label: "Ready (pickup wait)", secs: st.avgReadySecs, cls: "green" },
+    { label: "Total End-to-End (placed → picked up)", secs: st.avgTotalSecs, cls: "green" },
+  ];
+  const maxSecs = Math.max(1, ...stages.map(s => s.secs));
+  document.getElementById("stateTimingsChart").innerHTML = stages.map(s => `
+    <div class="bar-row">
+      <div class="bar-label"><span>${s.label}</span><b>${s.secs}s</b></div>
+      <div class="bar-track"><div class="bar-fill ${s.cls}" style="width:${Math.round((s.secs / maxSecs) * 100)}%"></div></div>
+    </div>
+  `).join("");
 
   const maxFunnel = Math.max(1, ...a.funnel.map(f => f.count));
   document.getElementById("funnelChart").innerHTML = a.funnel.map(f => `

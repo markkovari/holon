@@ -64,10 +64,12 @@ try {
   // 4. Barista brews & readies #103 -> Customer claims -> 4/4 -> Free Coffee Voucher unlocked!
   await page.click("#tabQueue");
   await sleep(500);
+  await page.locator("#colReady .ticket").first().getByRole("button", { name: /Picked Up/ }).click();
+  await sleep(500);
   await page.locator("#colQueued .ticket").last().getByRole("button", { name: /Start Brewing/ }).click();
-  await sleep(600);
+  await sleep(1100);
   await page.locator("#colBrewing .ticket").first().getByRole("button", { name: /Mark Ready/ }).click();
-  await sleep(900);
+  await sleep(1000);
   await page.locator("#colReady .ticket").last().getByRole("button", { name: /Scan as Customer/ }).click();
   await page.waitForSelector("#voucherList .voucher code");
   await page.evaluate(() => window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" }));

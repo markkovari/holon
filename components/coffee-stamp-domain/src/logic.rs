@@ -216,17 +216,35 @@ pub fn advance_order(
     Ok(next)
 }
 
-/// Average seconds from `placed_at` to `ready_at` across orders that reached `ready`.
-pub fn avg_prep_secs(orders: &[CoffeeOrder]) -> u64 {
-    let mut total: i64 = 0;
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StateTimingStats {
+    pub avg_queued_secs: u64,
+    pub avg_brewing_secs: u64,
+    pub avg_ready_secs: u64,
+    pub avg_prep_secs: u64,
+    pub avg_total_secs: u64,
+}
+
+fn avg_delta(pairs: impl Iterator<Item = Option<(i64, i64)>>) -> u64 {
+    let mut total: u64 = 0;
     let mut count: u64 = 0;
-    for o in orders {
-        if let Some(ready) = o.ready_at {
-            total += (ready - o.placed_at).max(0);
-            count += 1;
-        }
+    for pair in pairs.flatten() {
+        total += (pair.1 - pair.0).max(0) as u64;
+        count += 1;
     }
-    (total as u64).checked_div(count).unwrap_or(0)
+    total.checked_div(count).unwrap_or(0)
+}
+
+/// Average dwell times (seconds) for each order queue state across completed transitions.
+pub fn state_timing_stats(orders: &[CoffeeOrder]) -> StateTimingStats {
+    StateTimingStats {
+        avg_queued_secs: avg_delta(orders.iter().map(|o| o.brewing_at.map(|b| (o.placed_at, b)))),
+        avg_brewing_secs: avg_delta(orders.iter().map(|o| o.brewing_at.zip(o.ready_at))),
+        avg_ready_secs: avg_delta(orders.iter().map(|o| o.ready_at.zip(o.picked_up_at))),
+        avg_prep_secs: avg_delta(orders.iter().map(|o| o.ready_at.map(|r| (o.placed_at, r)))),
+        avg_total_secs: avg_delta(orders.iter().map(|o| o.picked_up_at.map(|p| (o.placed_at, p)))),
+    }
 }
 
 #[cfg(test)]
@@ -348,6 +366,18 @@ mod tests {
         assert_eq!(advance_order(&mut o, None, "Marco", 1060), Ok(OrderStatus::Ready));
         assert_eq!(advance_order(&mut o, None, "Marco", 1090), Ok(OrderStatus::PickedUp));
         assert!(advance_order(&mut o, None, "Marco", 1100).is_err());
-        assert_eq!(avg_prep_secs(&[o]), 60);
+
+        // Second order only reached brewing (wait = 25s) to verify partial-stage averaging.
+        let mut o2 = sample_order();
+        o2.id = "ord_2".into();
+        o2.placed_at = 2000;
+        assert_eq!(advance_order(&mut o2, None, "Marco", 2025), Ok(OrderStatus::Brewing));
+
+        let stats = state_timing_stats(&[o, o2]);
+        assert_eq!(stats.avg_queued_secs, 20);
+        assert_eq!(stats.avg_brewing_secs, 45);
+        assert_eq!(stats.avg_ready_secs, 30);
+        assert_eq!(stats.avg_prep_secs, 60);
+        assert_eq!(stats.avg_total_secs, 90);
     }
 }

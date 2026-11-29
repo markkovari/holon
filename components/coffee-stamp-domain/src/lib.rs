@@ -50,8 +50,8 @@ use bindings::qr::encode::encoder as qr;
 use bindings::records::store::store as records;
 use bindings::wasi::config::store as config;
 use logic::{
-    advance_order, apply_claim, apply_redeem, avg_prep_secs, ClaimError, CoffeeOrder, DomainEvent,
-    OrderStatus, RedeemError, RewardVoucher, StampCard, StampToken, ANALYTICS_GROUP,
+    advance_order, apply_claim, apply_redeem, state_timing_stats, ClaimError, CoffeeOrder,
+    DomainEvent, OrderStatus, RedeemError, RewardVoucher, StampCard, StampToken, ANALYTICS_GROUP,
     ANALYTICS_PROJECT, DEFAULT_STAMPS_REQUIRED, DEFAULT_TOKEN_TTL_SECS, EVENT_TOPIC,
 };
 
@@ -748,7 +748,7 @@ fn list_orders(query: &str) -> Result<Response, ErrorCode> {
     let brewing = orders.iter().filter(|o| o.status == OrderStatus::Brewing).count();
     let ready = orders.iter().filter(|o| o.status == OrderStatus::Ready).count();
     let picked_up = orders.iter().filter(|o| o.status == OrderStatus::PickedUp).count();
-    let avg_prep = avg_prep_secs(&orders);
+    let timings = state_timing_stats(&orders);
 
     json_ok(
         200,
@@ -760,7 +760,8 @@ fn list_orders(query: &str) -> Result<Response, ErrorCode> {
                 "ready": ready,
                 "pickedUp": picked_up,
             },
-            "avgPrepSecs": avg_prep,
+            "avgPrepSecs": timings.avg_prep_secs,
+            "stateTimings": timings,
         }),
     )
 }
@@ -960,7 +961,7 @@ fn get_analytics() -> Result<Response, ErrorCode> {
     let total_redeemed = analytics_q::count(&filter("voucher.redeemed")).unwrap_or(0);
 
     let orders = all_orders();
-    let avg_prep = avg_prep_secs(&orders);
+    let timings = state_timing_stats(&orders);
     let pending = bus::pending(EVENT_TOPIC, ANALYTICS_GROUP).unwrap_or(0);
     let total_events = all_events().len();
 
@@ -980,8 +981,9 @@ fn get_analytics() -> Result<Response, ErrorCode> {
                 "uniqueCustomers": unique_orderers,
                 "stampClaims": total_claims,
                 "freeCoffeesRedeemed": total_redeemed,
-                "avgPrepSecs": avg_prep,
+                "avgPrepSecs": timings.avg_prep_secs,
             },
+            "stateTimings": timings,
             "funnel": funnel,
             "topDrinks": top_drinks,
             "stampedDrinks": stamped_drinks,
