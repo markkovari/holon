@@ -1,0 +1,19 @@
+// coffee:stamp — event-driven coffee shop QR loyalty stamp card, order queue, and analytics domain.
+//
+// Customers place drink orders and scan single-use QR stamp tokens; baristas work
+// the live order queue and counter; every state change publishes to `event:bus`
+// and is projected into `analytics:telemetry` for funnels and drink breakdowns.
+package coffee:stamp@0.1.0;
+
+world coffee-stamp-domain {
+    export wasi:http/handler@0.3.0;
+
+    import records:store/store@0.1.0;
+    import id:generate/generator@0.1.0;
+    import qr:encode/encoder@0.1.0;
+    import event:bus/bus@0.1.0;
+    import analytics:telemetry/ingest@0.1.0;
+    import analytics:telemetry/query@0.1.0;
+    import wasi:config/store@0.2.0-rc.1;
+    import wasi:clocks/system-clock@0.3.0;
+}

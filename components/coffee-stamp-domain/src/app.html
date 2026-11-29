@@ -1,0 +1,764 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Roast & Ritual — Event-Driven Coffee Queue, QR Stamps & Analytics</title>
+<style>
+  :root {
+    --bg: #17120f;
+    --card: #241c17;
+    --card-2: #2f241d;
+    --accent: #d98a3c;
+    --accent-2: #f4c47a;
+    --ok: #4ade80;
+    --info: #60a5fa;
+    --warn: #fbbf24;
+    --text: #f7efe8;
+    --muted: #b5a395;
+    --border: #3d2e24;
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    background: radial-gradient(circle at top, #2a1e16 0%, var(--bg) 60%);
+    color: var(--text);
+    min-height: 100vh;
+    padding: 18px 16px 48px;
+  }
+  .wrap { max-width: 980px; margin: 0 auto; }
+  header {
+    display: flex; align-items: center; justify-content: space-between;
+    gap: 12px; margin-bottom: 18px; flex-wrap: wrap;
+  }
+  .brand { display: flex; align-items: center; gap: 10px; }
+  .brand .cup { font-size: 28px; }
+  .brand h1 { margin: 0; font-size: 20px; letter-spacing: 0.2px; }
+  .brand p { margin: 2px 0 0; font-size: 12px; color: var(--muted); }
+  .tabs {
+    display: flex; background: var(--card); border: 1px solid var(--border);
+    border-radius: 10px; padding: 4px; gap: 4px; flex-wrap: wrap;
+  }
+  .tabs button {
+    border: 0; background: transparent; color: var(--muted); padding: 8px 13px;
+    border-radius: 7px; font-weight: 600; cursor: pointer; font-size: 13px;
+    display: inline-flex; align-items: center; gap: 6px;
+  }
+  .tabs button.active { background: var(--accent); color: #1a120b; }
+  .pill {
+    display: inline-block; padding: 1px 7px; border-radius: 99px; font-size: 11px; font-weight: 700;
+    background: rgba(255,255,255,0.12); color: var(--accent-2);
+  }
+  .tabs button.active .pill { background: rgba(0,0,0,0.22); color: #1a120b; }
+  .panel {
+    background: var(--card); border: 1px solid var(--border);
+    border-radius: 16px; padding: 18px; margin-bottom: 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,0.35);
+  }
+  h2 { margin: 0 0 12px; font-size: 15px; color: var(--accent-2); }
+  .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
+  input, select {
+    background: var(--card-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 9px 12px; font-size: 13px; flex: 1; min-width: 130px;
+  }
+  button.primary {
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    color: #1b120b; border: 0; border-radius: 10px; padding: 9px 15px;
+    font-weight: 700; cursor: pointer; font-size: 13px;
+  }
+  button.secondary {
+    background: var(--card-2); color: var(--text); border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 13px; font-weight: 600; cursor: pointer; font-size: 12px;
+  }
+  button.sm { padding: 6px 10px; font-size: 12px; border-radius: 8px; }
+  button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .punch-grid {
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 10px; margin: 14px 0;
+  }
+  .slot {
+    aspect-ratio: 1.15; border-radius: 14px; border: 2px dashed var(--border);
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    font-size: 24px; background: rgba(255,255,255,0.02); transition: transform 0.2s, border-color 0.2s;
+  }
+  .slot.filled {
+    border: 2px solid var(--accent); background: rgba(217,138,60,0.16);
+    transform: scale(1.02);
+  }
+  .slot small { font-size: 10px; color: var(--muted); margin-top: 3px; }
+  .progress {
+    height: 8px; background: var(--card-2); border-radius: 99px; overflow: hidden; margin-bottom: 8px;
+  }
+  .progress > div {
+    height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2));
+    transition: width 0.3s ease;
+  }
+  .qr-box {
+    background: #fff; border-radius: 12px; padding: 12px; display: inline-flex;
+    flex-direction: column; align-items: center; color: #17120f; margin-top: 10px;
+  }
+  .qr-box svg { width: 170px; height: 170px; display: block; }
+  .qr-box code { font-size: 12px; font-weight: 700; margin-top: 6px; letter-spacing: 0.6px; }
+  .voucher {
+    display: flex; align-items: center; justify-content: space-between; gap: 14px;
+    background: linear-gradient(135deg, rgba(74,222,128,0.12), rgba(217,138,60,0.12));
+    border: 1px solid rgba(74,222,128,0.4); border-radius: 14px; padding: 12px; margin-top: 10px;
+    flex-wrap: wrap;
+  }
+  .voucher.redeemed { opacity: 0.55; border-color: var(--border); background: var(--card-2); }
+  .badge {
+    display: inline-block; padding: 3px 8px; border-radius: 99px; font-size: 11px; font-weight: 700;
+    background: rgba(74,222,128,0.2); color: var(--ok);
+  }
+  .badge.used { background: rgba(181,163,149,0.2); color: var(--muted); }
+  .badge.queued { background: rgba(251,191,36,0.18); color: var(--warn); }
+  .badge.brewing { background: rgba(96,165,250,0.2); color: var(--info); }
+  .badge.ready { background: rgba(74,222,128,0.22); color: var(--ok); }
+  .stats { display: grid; grid-template-columns: repeat(auto-fit, minmax(135px, 1fr)); gap: 10px; }
+  .stat { background: var(--card-2); border-radius: 12px; padding: 12px; text-align: center; border: 1px solid var(--border); }
+  .stat b { display: block; font-size: 22px; color: var(--accent-2); }
+  .stat span { font-size: 11px; color: var(--muted); }
+  .queue-board {
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px;
+  }
+  @media (max-width: 720px) { .queue-board { grid-template-columns: 1fr; } }
+  .q-col {
+    background: var(--card-2); border: 1px solid var(--border); border-radius: 14px; padding: 12px;
+    min-height: 210px;
+  }
+  .q-col h3 {
+    margin: 0 0 10px; font-size: 13px; display: flex; justify-content: space-between;
+    align-items: center; color: var(--text);
+  }
+  .ticket {
+    background: var(--card); border: 1px solid var(--border); border-radius: 12px;
+    padding: 11px; margin-bottom: 10px;
+  }
+  .ticket.ready { border-color: rgba(74,222,128,0.5); }
+  .ticket-head { display: flex; justify-content: space-between; align-items: center; margin-bottom: 4px; }
+  .ticket-drink { font-weight: 700; font-size: 14px; }
+  .ticket-meta { font-size: 12px; color: var(--muted); margin-bottom: 8px; }
+  .ticket-qr {
+    display: flex; align-items: center; gap: 10px; margin: 8px 0;
+    background: rgba(255,255,255,0.04); padding: 8px; border-radius: 10px;
+  }
+  .ticket-qr img { background: #fff; padding: 4px; border-radius: 8px; width: 68px; height: 68px; }
+  .two-col { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
+  @media (max-width: 720px) { .two-col { grid-template-columns: 1fr; } }
+  .bar-row { margin-bottom: 10px; }
+  .bar-label { display: flex; justify-content: space-between; font-size: 12px; margin-bottom: 4px; }
+  .bar-track { height: 10px; background: var(--card-2); border-radius: 99px; overflow: hidden; }
+  .bar-fill { height: 100%; background: linear-gradient(90deg, var(--accent), var(--accent-2)); border-radius: 99px; }
+  .bar-fill.green { background: linear-gradient(90deg, #22c55e, #86efac); }
+  .event-list { max-height: 260px; overflow-y: auto; display: flex; flex-direction: column; gap: 6px; }
+  .ev-row {
+    display: flex; align-items: center; gap: 10px; background: var(--card-2);
+    border: 1px solid var(--border); border-radius: 10px; padding: 8px 10px; font-size: 12px;
+  }
+  .ev-kind {
+    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+    font-size: 11px; font-weight: 700; padding: 2px 7px; border-radius: 6px;
+    background: rgba(217,138,60,0.18); color: var(--accent-2); white-space: nowrap;
+  }
+  .ev-kind.order { background: rgba(96,165,250,0.18); color: var(--info); }
+  .ev-kind.voucher { background: rgba(74,222,128,0.18); color: var(--ok); }
+  .toast {
+    position: fixed; bottom: 20px; left: 50%; transform: translateX(-50%);
+    background: #2f241d; border: 1px solid var(--accent); color: var(--text);
+    padding: 10px 18px; border-radius: 99px; font-size: 13px; font-weight: 600;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.45); display: none; z-index: 99;
+  }
+  .hidden { display: none !important; }
+  .muted { color: var(--muted); font-size: 13px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div class="brand">
+      <div class="cup">☕</div>
+      <div>
+        <h1 id="shopTitle">Roast & Ritual Coffee</h1>
+        <p id="shopSub">Event-Driven Order Queue · QR Stamp Card · Live Telemetry</p>
+      </div>
+    </div>
+    <div class="tabs">
+      <button id="tabCustomer" class="active" onclick="switchTab('customer')">Customer Card</button>
+      <button id="tabQueue" onclick="switchTab('queue')">Order Queue <span id="queueBadge" class="pill">0</span></button>
+      <button id="tabBarista" onclick="switchTab('barista')">Barista Counter</button>
+      <button id="tabAnalytics" onclick="switchTab('analytics')">Analytics &amp; Events</button>
+    </div>
+  </header>
+
+  <!-- CUSTOMER VIEW -->
+  <section id="viewCustomer">
+    <div id="loginPanel" class="panel">
+      <h2>Open Your Loyalty Stamp Card</h2>
+      <p class="muted">Enter your name &amp; email to order drinks, collect QR stamps, and unlock free coffees.</p>
+      <div class="row" style="margin-top:10px">
+        <input id="custName" placeholder="Your name (e.g. Maya)" />
+        <input id="custEmail" placeholder="Email (e.g. maya@coffee.test)" type="email" />
+        <button class="primary" onclick="openCard()">Open Card</button>
+      </div>
+    </div>
+
+    <div id="cardPanel" class="panel hidden">
+      <div class="row" style="justify-content:space-between">
+        <div>
+          <h2 id="cardOwner" style="margin-bottom:2px"></h2>
+          <div class="muted" id="cardProgressText"></div>
+        </div>
+        <button class="secondary" onclick="signOut()">Switch Account</button>
+      </div>
+      <div class="progress" style="margin-top:10px"><div id="progressFill" style="width:0%"></div></div>
+      <div id="punchGrid" class="punch-grid"></div>
+
+      <h2 style="margin-top:14px">Order a Coffee (Joins Live Barista Queue)</h2>
+      <div class="row">
+        <select id="custDrink">
+          <option>Oat Flat White</option>
+          <option>Double Espresso</option>
+          <option>Iced Caramel Latte</option>
+          <option>Pour-Over Single Origin</option>
+          <option>Ceremonial Matcha</option>
+        </select>
+        <select id="custSize" style="max-width:130px">
+          <option>Regular</option>
+          <option>Large</option>
+        </select>
+        <select id="custStamps" style="max-width:165px">
+          <option value="1">1 Stamp</option>
+          <option value="2">2 Stamps (Bonus)</option>
+        </select>
+        <button class="primary" onclick="placeCustomerOrder()">Place Order</button>
+      </div>
+
+      <div id="custOrdersWrap" class="hidden" style="margin-top:14px">
+        <h2>Your Live Orders</h2>
+        <div id="custOrdersList"></div>
+      </div>
+
+      <h2 style="margin-top:14px">Scan / Claim Counter QR</h2>
+      <div class="row">
+        <input id="claimCodeInput" placeholder="Paste STAMP-XXXXXXXX or scan QR" />
+        <button class="primary" onclick="claimStamp()">Claim Stamp</button>
+      </div>
+    </div>
+
+    <div id="vouchersPanel" class="panel hidden">
+      <h2>Your Free Coffee Vouchers</h2>
+      <div id="voucherList" class="muted">Collect stamps to unlock your first free coffee!</div>
+    </div>
+  </section>
+
+  <!-- ORDER QUEUE (LIVE KDS) VIEW -->
+  <section id="viewQueue" class="hidden">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <h2 style="margin:0">Live Order Queue (Event-Driven Barista KDS)</h2>
+        <span class="muted" id="queueMeta">0 active · avg prep 0s</span>
+      </div>
+      <div class="row">
+        <input id="walkinName" placeholder="Walk-in guest name (e.g. Liam)" />
+        <select id="walkinDrink">
+          <option>Oat Flat White</option>
+          <option>Double Espresso</option>
+          <option>Iced Caramel Latte</option>
+          <option>Pour-Over Single Origin</option>
+          <option>Ceremonial Matcha</option>
+        </select>
+        <select id="walkinStamps" style="max-width:155px">
+          <option value="1">1 Stamp</option>
+          <option value="2">2 Stamps (Bonus)</option>
+        </select>
+        <button class="primary" onclick="placeWalkinOrder()">Add Walk-in Order</button>
+      </div>
+    </div>
+
+    <div class="queue-board">
+      <div class="q-col">
+        <h3><span>Queued <small class="muted" id="avgQueued"></small></span><span class="badge queued" id="cntQueued">0</span></h3>
+        <div id="colQueued"></div>
+      </div>
+      <div class="q-col">
+        <h3><span>Brewing <small class="muted" id="avgBrewing"></small></span><span class="badge brewing" id="cntBrewing">0</span></h3>
+        <div id="colBrewing"></div>
+      </div>
+      <div class="q-col">
+        <h3><span>Ready for Pickup <small class="muted" id="avgReady"></small></span><span class="badge ready" id="cntReady">0</span></h3>
+        <div id="colReady"></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- BARISTA COUNTER VIEW -->
+  <section id="viewBarista" class="hidden">
+    <div class="panel">
+      <h2>Counter Stats</h2>
+      <div id="statsGrid" class="stats"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Mint Stamp QR for Customer</h2>
+      <div class="row">
+        <select id="drinkSelect">
+          <option>Oat Flat White</option>
+          <option>Double Espresso</option>
+          <option>Iced Caramel Latte</option>
+          <option>Pour-Over Single Origin</option>
+          <option>Ceremonial Matcha</option>
+        </select>
+        <select id="stampCount" style="max-width:160px">
+          <option value="1">1 Stamp</option>
+          <option value="2">2 Stamps (Bonus)</option>
+        </select>
+        <button class="primary" onclick="issueStampQr()">Generate Stamp QR</button>
+      </div>
+      <div id="issuedQrWrap" class="hidden" style="margin-top:14px">
+        <div class="row" style="align-items:flex-start; gap:18px">
+          <div class="qr-box">
+            <div id="issuedQrSvg"></div>
+            <code id="issuedCode"></code>
+          </div>
+          <div style="flex:1; min-width:200px">
+            <p class="muted" id="issuedMeta"></p>
+            <p class="muted" style="word-break:break-all; font-size:12px" id="issuedUrl"></p>
+            <button class="secondary" onclick="simulateScan()">Simulate Customer Scan →</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <h2>Redeem Customer Free Coffee Voucher</h2>
+      <div class="row">
+        <input id="redeemCodeInput" placeholder="Scan or enter FREE-XXXXXXXX" />
+        <button class="primary" onclick="redeemVoucher()">Redeem Free Coffee</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ANALYTICS & EVENTS VIEW -->
+  <section id="viewAnalytics" class="hidden">
+    <div class="panel">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <h2 style="margin:0">Shop Telemetry (analytics:telemetry/query)</h2>
+        <button class="secondary sm" onclick="loadAnalytics()">Refresh Telemetry</button>
+      </div>
+      <div id="analyticsKpis" class="stats"></div>
+    </div>
+
+    <div class="panel">
+      <h2>Average Time per Order State</h2>
+      <div id="stateTimingsChart" class="muted">Complete orders to measure per-stage dwell times.</div>
+    </div>
+
+    <div class="two-col">
+      <div class="panel">
+        <h2>Loyalty Conversion Funnel</h2>
+        <div id="funnelChart" class="muted">No events yet.</div>
+      </div>
+      <div class="panel">
+        <h2>Top Drinks Ordered</h2>
+        <div id="drinksChart" class="muted">Place orders to see drink breakdown.</div>
+      </div>
+    </div>
+
+    <div class="panel">
+      <div class="row" style="justify-content:space-between; margin-bottom:10px">
+        <h2 style="margin:0">Event Bus Stream (<code id="busTopic">coffee.events</code>)</h2>
+        <span class="muted" id="busMeta">consumer: analytics-projector · lag: 0</span>
+      </div>
+      <div id="eventFeed" class="event-list"></div>
+    </div>
+  </section>
+</div>
+<div id="toast" class="toast"></div>
+
+<script>
+let cfg = { shopName: "Roast & Ritual Coffee", stampsRequired: 8 };
+let activeCardId = localStorage.getItem("coffee_card_id") || "";
+let lastIssuedCode = "";
+
+function toast(msg) {
+  const el = document.getElementById("toast");
+  el.textContent = msg;
+  el.style.display = "block";
+  clearTimeout(window._t);
+  window._t = setTimeout(() => el.style.display = "none", 3200);
+}
+
+function switchTab(tab) {
+  ["customer", "queue", "barista", "analytics"].forEach(t => {
+    const cap = t[0].toUpperCase() + t.slice(1);
+    document.getElementById("view" + cap).classList.toggle("hidden", t !== tab);
+    document.getElementById("tab" + cap).classList.toggle("active", t === tab);
+  });
+  if (tab === "queue") loadQueue();
+  if (tab === "barista") loadStats();
+  if (tab === "analytics") loadAnalytics();
+  if (tab === "customer" && activeCardId) loadCard();
+}
+
+async function init() {
+  const r = await fetch("/api/config");
+  cfg = await r.json();
+  document.getElementById("shopTitle").textContent = cfg.shopName;
+  document.getElementById("shopSub").textContent =
+    `Event-Driven Order Queue · Collect ${cfg.stampsRequired} stamps → Free Coffee · Live Analytics`;
+
+  const params = new URLSearchParams(location.search);
+  const claim = params.get("claim");
+  if (claim) {
+    document.getElementById("claimCodeInput").value = claim;
+    history.replaceState({}, "", "/");
+  }
+  if (activeCardId) {
+    await loadCard();
+    if (claim) await claimStamp();
+  }
+  refreshQueueBadge();
+}
+
+async function refreshQueueBadge() {
+  const r = await fetch("/api/orders");
+  if (!r.ok) return;
+  const d = await r.json();
+  const active = d.counts.queued + d.counts.brewing + d.counts.ready;
+  document.getElementById("queueBadge").textContent = active;
+}
+
+async function openCard() {
+  const name = document.getElementById("custName").value.trim();
+  const email = document.getElementById("custEmail").value.trim();
+  const r = await fetch("/api/cards", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ name, email }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Failed to open card");
+  activeCardId = d.card.id;
+  localStorage.setItem("coffee_card_id", activeCardId);
+  toast(d.created ? "Welcome! Your stamp card is ready." : "Welcome back!");
+  await loadCard();
+  if (document.getElementById("claimCodeInput").value.trim()) await claimStamp();
+}
+
+function signOut() {
+  localStorage.removeItem("coffee_card_id");
+  activeCardId = "";
+  document.getElementById("loginPanel").classList.remove("hidden");
+  document.getElementById("cardPanel").classList.add("hidden");
+  document.getElementById("vouchersPanel").classList.add("hidden");
+}
+
+async function loadCard() {
+  const r = await fetch(`/api/cards/${activeCardId}`);
+  if (!r.ok) return signOut();
+  const d = await r.json();
+  document.getElementById("loginPanel").classList.add("hidden");
+  document.getElementById("cardPanel").classList.remove("hidden");
+  document.getElementById("vouchersPanel").classList.remove("hidden");
+  document.getElementById("cardOwner").textContent = `${d.card.customerName}'s Stamp Card`;
+  document.getElementById("cardProgressText").textContent =
+    `${d.card.stamps} / ${d.stampsRequired} stamps · ${d.stampsRemaining} more until your next free coffee!`;
+  document.getElementById("progressFill").style.width =
+    `${Math.min(100, (d.card.stamps / d.stampsRequired) * 100)}%`;
+
+  const grid = document.getElementById("punchGrid");
+  grid.innerHTML = "";
+  for (let i = 1; i <= d.stampsRequired; i++) {
+    const filled = i <= d.card.stamps;
+    const isLast = i === d.stampsRequired;
+    const slot = document.createElement("div");
+    slot.className = "slot" + (filled ? " filled" : "");
+    slot.innerHTML = `${filled ? "☕" : (isLast ? "🎁" : "○")}<small>${isLast ? "FREE" : "#" + i}</small>`;
+    grid.appendChild(slot);
+  }
+
+  const custOrders = (d.orders || []).filter(o => o.status !== "picked_up");
+  const wrap = document.getElementById("custOrdersWrap");
+  if (custOrders.length) {
+    wrap.classList.remove("hidden");
+    document.getElementById("custOrdersList").innerHTML = custOrders.map(o => `
+      <div class="ticket ${o.status === "ready" ? "ready" : ""}">
+        <div class="ticket-head">
+          <span class="ticket-drink">#${o.orderNumber} · ${o.drink} (${o.size})</span>
+          <span class="badge ${o.status}">${o.status.toUpperCase()}</span>
+        </div>
+        ${o.stampCode ? `
+          <div class="row" style="margin-top:6px; justify-content:space-between">
+            <span class="muted">Pickup Stamp QR ready: <code>${o.stampCode}</code></span>
+            <button class="primary sm" onclick="claimCodeDirect('${o.stampCode}')">Claim +${o.stamps} Stamp(s)</button>
+          </div>
+        ` : `<div class="muted">Tracking live on the Barista Order Queue…</div>`}
+      </div>
+    `).join("");
+  } else {
+    wrap.classList.add("hidden");
+  }
+
+  const vl = document.getElementById("voucherList");
+  if (!d.vouchers.length) {
+    vl.innerHTML = `<span class="muted">No vouchers yet — keep scanning!</span>`;
+  } else {
+    vl.innerHTML = d.vouchers.map(v => `
+      <div class="voucher ${v.redeemed ? "redeemed" : ""}">
+        <div>
+          <div style="font-weight:700; font-size:15px">Free Coffee Reward · <code>${v.code}</code></div>
+          <span class="badge ${v.redeemed ? "used" : ""}">${v.redeemed ? "REDEEMED" : "READY TO REDEEM"}</span>
+        </div>
+        ${v.redeemed ? "" : `<img src="/api/vouchers/${v.code}/qr.svg" width="90" height="90" style="background:#fff;padding:6px;border-radius:10px" />`}
+      </div>
+    `).join("");
+  }
+}
+
+async function placeCustomerOrder() {
+  const drink = document.getElementById("custDrink").value;
+  const size = document.getElementById("custSize").value;
+  const stamps = Number(document.getElementById("custStamps").value);
+  const r = await fetch("/api/orders", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ drink, size, stamps, cardId: activeCardId }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Failed to place order");
+  toast(`☕ Order #${d.order.orderNumber} sent to Barista Queue!`);
+  await loadCard();
+  refreshQueueBadge();
+}
+
+async function placeWalkinOrder() {
+  const customerName = document.getElementById("walkinName").value.trim() || "Walk-in Guest";
+  const drink = document.getElementById("walkinDrink").value;
+  const stamps = Number(document.getElementById("walkinStamps").value);
+  const r = await fetch("/api/orders", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ drink, stamps, customerName }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Failed to add order");
+  document.getElementById("walkinName").value = "";
+  toast(`Queued #${d.order.orderNumber} (${drink})`);
+  loadQueue();
+}
+
+async function loadQueue() {
+  const r = await fetch("/api/orders");
+  const d = await r.json();
+  const active = d.counts.queued + d.counts.brewing + d.counts.ready;
+  const t = d.stateTimings || { avgQueuedSecs: 0, avgBrewingSecs: 0, avgReadySecs: 0, avgPrepSecs: 0, avgTotalSecs: 0 };
+  document.getElementById("queueBadge").textContent = active;
+  document.getElementById("queueMeta").textContent =
+    `${active} active · ${d.counts.pickedUp} completed · avg queued ${t.avgQueuedSecs}s · brewing ${t.avgBrewingSecs}s · ready ${t.avgReadySecs}s`;
+  document.getElementById("avgQueued").textContent = `· avg ${t.avgQueuedSecs}s`;
+  document.getElementById("avgBrewing").textContent = `· avg ${t.avgBrewingSecs}s`;
+  document.getElementById("avgReady").textContent = `· avg ${t.avgReadySecs}s`;
+  document.getElementById("cntQueued").textContent = d.counts.queued;
+  document.getElementById("cntBrewing").textContent = d.counts.brewing;
+  document.getElementById("cntReady").textContent = d.counts.ready;
+
+  const renderCol = (status, elId, btnLabel) => {
+    const list = d.orders.filter(o => o.status === status);
+    const el = document.getElementById(elId);
+    if (!list.length) {
+      el.innerHTML = `<div class="muted" style="font-size:12px">No orders</div>`;
+      return;
+    }
+    el.innerHTML = list.map(o => `
+      <div class="ticket ${status}">
+        <div class="ticket-head">
+          <span class="ticket-drink">#${o.orderNumber} · ${o.drink}</span>
+          <span class="pill">+${o.stamps}☕</span>
+        </div>
+        <div class="ticket-meta">${o.customerName} · ${o.size}</div>
+        ${status === "ready" && o.stampCode ? `
+          <div class="ticket-qr">
+            <img src="/api/orders/${o.id}/qr.svg" alt="Pickup Stamp QR" />
+            <div>
+              <div style="font-size:11px;color:var(--muted)">Auto-minted Stamp QR</div>
+              <code style="font-size:12px">${o.stampCode}</code>
+              ${activeCardId ? `<div style="margin-top:6px"><button class="secondary sm" onclick="simulateOrderScan('${o.stampCode}')">Scan as Customer →</button></div>` : ""}
+            </div>
+          </div>
+        ` : ""}
+        <button class="primary sm" style="width:100%" onclick="advanceOrder('${o.id}')">${btnLabel}</button>
+      </div>
+    `).join("");
+  };
+
+  renderCol("queued", "colQueued", "Start Brewing →");
+  renderCol("brewing", "colBrewing", "Mark Ready + Stamp QR →");
+  renderCol("ready", "colReady", "Picked Up ✓");
+}
+
+async function advanceOrder(orderId) {
+  const r = await fetch(`/api/orders/${orderId}/advance`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ barista: "Barista Marco", origin: location.origin }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Could not advance order");
+  toast(`Order #${d.order.orderNumber} → ${d.order.status.toUpperCase()}`);
+  loadQueue();
+}
+
+function simulateOrderScan(code) {
+  document.getElementById("claimCodeInput").value = code;
+  switchTab("customer");
+  if (activeCardId) claimStamp();
+}
+
+async function claimCodeDirect(code) {
+  document.getElementById("claimCodeInput").value = code;
+  await claimStamp();
+}
+
+async function claimStamp() {
+  const code = document.getElementById("claimCodeInput").value.trim();
+  if (!code || !activeCardId) return toast("Enter a stamp code first");
+  const r = await fetch(`/api/cards/${activeCardId}/claim`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(`Could not claim: ${d.error}`);
+  document.getElementById("claimCodeInput").value = "";
+  if (d.vouchersEarned && d.vouchersEarned.length) {
+    toast(`🎉 Free Coffee unlocked! Voucher ${d.vouchersEarned[0].code}`);
+  } else {
+    toast(`☕ +${d.stampsAdded} stamp collected! (${d.card.stamps}/${d.stampsRequired})`);
+  }
+  await loadCard();
+}
+
+async function issueStampQr() {
+  const drink = document.getElementById("drinkSelect").value;
+  const stamps = Number(document.getElementById("stampCount").value);
+  const r = await fetch("/api/barista/stamp-qr", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ drink, stamps, origin: location.origin }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(d.error || "Failed to mint QR");
+  lastIssuedCode = d.token.code;
+  document.getElementById("issuedQrSvg").innerHTML = d.qrSvg;
+  document.getElementById("issuedCode").textContent = d.token.code;
+  document.getElementById("issuedMeta").textContent =
+    `${d.token.drink} · +${d.token.stamps} stamp(s) · single-use QR`;
+  document.getElementById("issuedUrl").textContent = d.claimUrl;
+  document.getElementById("issuedQrWrap").classList.remove("hidden");
+  toast(`Issued ${d.token.code}`);
+  loadStats();
+}
+
+function simulateScan() {
+  if (!lastIssuedCode) return;
+  document.getElementById("claimCodeInput").value = lastIssuedCode;
+  switchTab("customer");
+  if (activeCardId) claimStamp();
+  else toast("Open a customer card to claim the scanned QR!");
+}
+
+async function redeemVoucher() {
+  const code = document.getElementById("redeemCodeInput").value.trim();
+  if (!code) return toast("Enter voucher code");
+  const r = await fetch("/api/barista/redeem", {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ code }),
+  });
+  const d = await r.json();
+  if (!r.ok) return toast(`Cannot redeem: ${d.error}`);
+  document.getElementById("redeemCodeInput").value = "";
+  toast(`✅ Free coffee redeemed for ${d.voucher.customerName}!`);
+  loadStats();
+}
+
+async function loadStats() {
+  const r = await fetch("/api/stats");
+  const s = await r.json();
+  document.getElementById("statsGrid").innerHTML = `
+    <div class="stat"><b>${s.totalMembers}</b><span>Loyalty Members</span></div>
+    <div class="stat"><b>${s.activeOrders}</b><span>Active Queue</span></div>
+    <div class="stat"><b>${s.totalStampsIssued}</b><span>Stamps Issued</span></div>
+    <div class="stat"><b>${s.activeVouchers}</b><span>Active Free Coffees</span></div>
+    <div class="stat"><b>${s.freeCoffeesRedeemed}</b><span>Coffees Redeemed</span></div>
+  `;
+}
+
+async function loadAnalytics() {
+  const [ar, er] = await Promise.all([fetch("/api/analytics"), fetch("/api/events")]);
+  const a = await ar.json();
+  const e = await er.json();
+
+  document.getElementById("analyticsKpis").innerHTML = `
+    <div class="stat"><b>${a.kpis.totalOrders}</b><span>Orders Placed</span></div>
+    <div class="stat"><b>${a.kpis.uniqueCustomers}</b><span>Unique Customers</span></div>
+    <div class="stat"><b>${a.kpis.stampClaims}</b><span>Stamps Claimed</span></div>
+    <div class="stat"><b>${a.kpis.freeCoffeesRedeemed}</b><span>Free Coffees</span></div>
+    <div class="stat"><b>${a.kpis.avgPrepSecs}s</b><span>Avg Prep Time</span></div>
+    <div class="stat"><b>${a.bus.totalPublished}</b><span>Bus Events</span></div>
+  `;
+
+  const st = a.stateTimings || { avgQueuedSecs: 0, avgBrewingSecs: 0, avgReadySecs: 0, avgPrepSecs: 0, avgTotalSecs: 0 };
+  const stages = [
+    { label: "Queued (wait for barista)", secs: st.avgQueuedSecs, cls: "" },
+    { label: "Brewing (active prep)", secs: st.avgBrewingSecs, cls: "" },
+    { label: "Ready (pickup wait)", secs: st.avgReadySecs, cls: "green" },
+    { label: "Total End-to-End (placed → picked up)", secs: st.avgTotalSecs, cls: "green" },
+  ];
+  const maxSecs = Math.max(1, ...stages.map(s => s.secs));
+  document.getElementById("stateTimingsChart").innerHTML = stages.map(s => `
+    <div class="bar-row">
+      <div class="bar-label"><span>${s.label}</span><b>${s.secs}s</b></div>
+      <div class="bar-track"><div class="bar-fill ${s.cls}" style="width:${Math.round((s.secs / maxSecs) * 100)}%"></div></div>
+    </div>
+  `).join("");
+
+  const maxFunnel = Math.max(1, ...a.funnel.map(f => f.count));
+  document.getElementById("funnelChart").innerHTML = a.funnel.map(f => `
+    <div class="bar-row">
+      <div class="bar-label">
+        <span>${f.eventName}</span>
+        <span><b>${f.count}</b> (${Math.round(f.conversionRate * 100)}%)</span>
+      </div>
+      <div class="bar-track"><div class="bar-fill green" style="width:${Math.round((f.count / maxFunnel) * 100)}%"></div></div>
+    </div>
+  `).join("");
+
+  const drinks = a.topDrinks.length ? a.topDrinks : a.stampedDrinks;
+  if (!drinks.length) {
+    document.getElementById("drinksChart").innerHTML = `<span class="muted">No drink events yet.</span>`;
+  } else {
+    const maxDrink = Math.max(1, ...drinks.map(x => x.count));
+    document.getElementById("drinksChart").innerHTML = drinks.map(x => `
+      <div class="bar-row">
+        <div class="bar-label"><span>${x.drink}</span><b>${x.count}</b></div>
+        <div class="bar-track"><div class="bar-fill" style="width:${Math.round((x.count / maxDrink) * 100)}%"></div></div>
+      </div>
+    `).join("");
+  }
+
+  document.getElementById("busTopic").textContent = e.topic;
+  document.getElementById("busMeta").textContent =
+    `consumer: ${e.consumerGroup} · pending lag: ${e.pending} · drained: ${a.drainedNow}`;
+  document.getElementById("eventFeed").innerHTML = e.events.length
+    ? e.events.map(ev => {
+        const cls = ev.kind.startsWith("order.") ? "order" : ev.kind.startsWith("voucher.") ? "voucher" : "";
+        return `<div class="ev-row"><span class="ev-kind ${cls}">${ev.kind}</span><span>${ev.summary}</span></div>`;
+      }).join("")
+    : `<span class="muted">No domain events published yet.</span>`;
+}
+
+init();
+</script>
+</body>
+</html>
