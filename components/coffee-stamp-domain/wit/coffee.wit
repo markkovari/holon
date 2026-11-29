@@ -1,12 +1,126 @@
-// coffee:stamp — event-driven coffee shop QR loyalty stamp card, order queue, and analytics domain.
+// coffee:stamp — a coffee shop as one component with three surfaces for three roles.
 //
-// Customers place drink orders and scan single-use QR stamp tokens; baristas work
-// the live order queue and counter; every state change publishes to `event:bus`
-// and is projected into `analytics:telemetry` for funnels and drink breakdowns.
+//   customer  GET /          the shop kiosk: big buttons, a cart of coffees, no account needed.
+//   barista   GET /barista   the live order queue.
+//   owner     GET /owner     overview, trends, promos, customers, staff.
+//
+// Roles are auth:identity roles in tenant "coffee": `customer`, `barista`, `owner`. There is no
+// payment in this system: the barista takes money elsewhere and approves the purchase (today a button
+// on the queue, later a till screen raising the same `purchase.approved` event).
+//
+// IDENTITY. Who an order is for is shown on the kiosk and can be fixed until the order's screen closes.
+//   - Signed in before ordering (sign-in QR "it was me", or email+password): everything works: stamps,
+//     offers, free coffee, "order again".
+//   - Guest: order freely. Every order comes with a `bind` pairing: a QR the customer scans with their own
+//     phone; "it was me" binds the order to their account for STAMPS ONLY (the price never changes after
+//     the order). The pairing lives `bindWindowSecs` (120) or until the kiosk closes the screen.
+//   - Someone else scanning it from behind shows as the wrong name on the kiosk; the customer taps
+//     "not you?" (reset), which unbinds the order, reprices it (no offer / free coffee) and returns a
+//     fresh QR.
+//   - Nothing can be claimed afterwards: no claim by order number, no reassign.
+// STAMPS AND OFFERS count only when the purchase is approved: one stamp per order (a visit); a
+// promo is used up and a free-coffee voucher redeemed at that moment. An order nobody approved
+// changes nothing. 8 stamps = a free coffee voucher (config `stamps-required`).
+// FREE COFFEE: a member signed in BEFORE ordering with an unredeemed voucher can mark the order
+// `freeCoffee`: one unit of the first item is free. Not combinable with a promo.
+//
+// Routes (JSON unless noted; "Bearer" = `Authorization: Bearer <access_token>`):
+//
+//   pages     GET /  /barista  /owner  /m/{pairId}  (html)      GET /health   GET /api/config
+//
+//   auth      POST /api/register {name,email,password}          → 201 {subject, card}      role customer
+//             POST /api/login {email,password}                  → {access_token, refresh_token,
+//                                                                  expires_in, session_id, role, name}
+//             POST /api/logout                      (Bearer)    → {ok}
+//             GET  /api/me                          (Bearer)    → {subject, roles, role, name, email, card?}
+//             POST /api/staff/bootstrap {name,email,password}   → 201, only while no owner exists (409 after)
+//             POST /api/staff {name,email,password,role}        (owner) role barista|owner → 201
+//             GET  /api/staff                                   (owner) → {staff:[{subject,name,email,role}]}
+//
+//   pairing   POST /api/kiosk/pair {origin?}                    → 201 {id, expiresAt, ttlSecs, phoneUrl, qrSvg}
+//                                                                  kiosk sign-in. `origin` = kiosk's location.origin
+//             GET  /api/kiosk/pair/{id}                         → {status: pending|approved|denied|expired|consumed|
+//                                                                  closed, kind: "signin"|"order", name?,
+//                                                                  access_token?, refresh_token?, order?}
+//                                                                  sign-in tokens come back exactly once (→ consumed).
+//                                                                  kind "order": `order` = {orderNumber, summary,
+//                                                                  chargeCents} for the phone page, no personal data
+//             POST /api/kiosk/pair/{id}/approve {approve}       (Bearer customer) → {ok, kind, boundTo?}
+//                                                                  signin: signs the kiosk in. order: binds the
+//                                                                  order to the account (stamps only); 409 once the
+//                                                                  purchase is approved or the pairing expired
+//             POST /api/kiosk/pair/{id}/reset                   (kiosk holds the id) → {bind}
+//                                                                  "not you?": unbinds the order, reprices it, fresh QR
+//             POST /api/kiosk/pair/{id}/close                   (kiosk) → {ok}   the screen closed; binding frozen
+//
+//   ordering  GET  /api/menu                                    → {drinks:[{name,priceCents}],
+//                                                                  sizes:[{name,extraCents}], mods:[{name,extraCents}]}
+//             POST /api/orders {items:[{drink,size?,mods?,qty?}], name?, promoId?, freeCoffee?}
+//                                                    (Bearer optional)  → 201 {order, bind}
+//                                                                  qty 1..10 per item, at most 12 coffees per order.
+//                                                                  staff Bearer = walk-in (a guest order)
+//             GET  /api/orders/{id}/status                      → {orderNumber, status, approved, boundTo?, chargeCents}
+//                                                                  public, the kiosk polls it
+//
+//   customer  GET  /api/me/orders                  (Bearer)    → {orders}   newest first, last 20
+//             GET  /api/me/card                    (Bearer)    → {card, stampsRequired, stampsRemaining, vouchers}
+//             GET  /api/me/offers                  (Bearer)    → {offers:[{id,title,percentOff,expiresAt}]}
+//             GET  /api/me/inbox                   (Bearer)    → {messages, unread}
+//             POST /api/me/inbox/read              (Bearer)    → {ok}
+//
+//   barista   GET  /api/orders                     (staff)     → {orders, counts, avgPrepSecs, stateTimings}
+//             POST /api/orders/{id}/advance        (staff)     queued → brewing → ready → picked_up; the last step
+//                                                                approves the purchase first if nobody has
+//             POST /api/orders/{id}/approve        (staff)     → {order, card?, vouchersEarned}   purchase approved
+//                                                                (idempotent). The seam the till screen will call.
+//             GET  /api/stats                      (staff)
+//
+//   owner     GET  /api/analytics  /api/events    (owner)
+//             GET  /api/analytics/trends?days=&drink=&items=&who=&metric=    (owner)  → see Trends below
+//             GET  /api/customers                 (owner)    → {customers:[{name,email,orders,spendCents,stamps}]}
+//             POST /api/promos {title,percentOff,validDays}    (owner) → 201 {promo}     a draft
+//             GET  /api/promos                                 (owner) → {promos}
+//             POST /api/promos/{id}/send                       (owner) → {recipients, inboxed, emailed, emailFailed}
+//             POST /api/promos/{id}/end                        (owner) → {promo}
+//             POST /api/owner/demo-data {days}                 (owner, config demo-data=on) → {orders}
+//                                                                history for a demo shop; refused otherwise (403)
+//
+//   system    POST /api/tick                                   drives the analytics consumer
+//
+// Order JSON: id, orderNumber, items:[{drink,size,mods,qty,unitCents}], itemCount (coffees), priceCents,
+// discountCents, chargeCents (priceCents - discountCents), promoId, freeCoffee, customerName, cardId (null =
+// guest), boundTo (member name or null), status (queued|brewing|ready|picked_up), purchaseApprovedAt (null until
+// approved), placedAt, brewingAt, readyAt, pickedUpAt.
+// Bind JSON: {id, phoneUrl, qrSvg, expiresAt, ttlSecs}.
+//
+// Trends (GET /api/analytics/trends). Filters: days (1..90, default 7, window ending now); drink (an exact
+// menu name: orders containing it, and the coffee counts become that drink's); items ("1", "2", "3+": coffees
+// per order); who ("all"|"member"|"guest"). Times use config `utc-offset-minutes` (default 0); the shop's
+// `opening-hour` (7) and `closing-hour` (18) bound the hour axis, widened to any hour that has orders.
+//   → { filters, openHour, closeHour, utcOffsetMinutes,
+//       summary: {orders, coffees, revenueCents, avgCoffeesPerOrder, avgWaitSecs, memberShare,
+//                 peakHour, busiestWeekday},
+//       byHour:   [{hour, orders, coffees, revenueCents, avgWaitSecs}],   // one entry per hour on the axis
+//       byDay:    [{date, orders, coffees, revenueCents}],                // oldest first, one per day
+//       heatmap:  {weekdays:["Mon",...,"Sun"], hours:[7,...], cells:[[orders per hour] per weekday]},
+//       itemsPerOrder: [{items, orders}],                                 // 1,2,3,... up to the largest
+//       drinkMix: [{drink, coffees}] }                                    // most coffees first
+// Orders count when placed (revenue only when the purchase is approved); wait = placed → ready.
 package coffee:stamp@0.1.0;
 
 world coffee-stamp-domain {
     export wasi:http/handler@0.3.0;
+
+    // accounts, sessions, roles: email+password sign-in, and the kiosk QR minting a session
+    // for the approving account without a password.
+    import auth:identity/accounts@0.1.0;
+    import auth:identity/authorizer@0.1.0;
+    import auth:identity/session@0.1.0;
+    import auth:identity/rbac@0.1.0;
+    import auth:identity/types@0.1.0;
+
+    // promo emails. Best effort: a shop with no mail gateway still gets the inbox.
+    import mail:send/sender@0.1.0;
 
     import records:store/store@0.1.0;
     import id:generate/generator@0.1.0;

@@ -18,6 +18,13 @@ mod bindings {
             "../../wit/deps/wasi-http-0.2.0",
             "../../host/wit/deps/comp-store",
             "../../wit/analytics-telemetry",
+            "../../wit/deps/ratelimit-guard",
+            "../audit-log/wit",
+            "../../wit/auth.wit",
+            "../../wit/deps/wasi-blobstore-0.2.0-draft",
+            "../../wit/deps/wasmcloud-messaging-0.2.0",
+            "../../host/wit/deps/comp-secrets",
+            "../mail-http/wit",
             "../record-store/wit",
             "../id-generate/wit",
             "../qr/wit",
@@ -35,14 +42,21 @@ mod bindings {
 }
 
 mod logic;
+mod shop;
 
 use serde::Deserialize;
 
 use bindings::analytics::telemetry::ingest as analytics_in;
 use bindings::analytics::telemetry::query as analytics_q;
 use bindings::analytics::telemetry::types as atypes;
+use bindings::auth::identity::accounts;
+use bindings::auth::identity::authorizer;
+use bindings::auth::identity::rbac;
+use bindings::auth::identity::session;
+use bindings::auth::identity::types::{AuthError, Principal};
 use bindings::event::bus::bus;
 use bindings::id::generate::generator as ids;
+use bindings::mail::send::sender as mail;
 use bindings::p3::clocks::system_clock;
 use bindings::p3::handler::Guest;
 use bindings::p3::http::types::{ErrorCode, Method, Request, Response};
@@ -50,15 +64,18 @@ use bindings::qr::encode::encoder as qr;
 use bindings::records::store::store as records;
 use bindings::wasi::config::store as config;
 use logic::{
-    advance_order, apply_claim, apply_redeem, state_timing_stats, ClaimError, CoffeeOrder,
-    DomainEvent, OrderStatus, RedeemError, RewardVoucher, StampCard, StampToken, ANALYTICS_GROUP,
-    ANALYTICS_PROJECT, DEFAULT_STAMPS_REQUIRED, DEFAULT_TOKEN_TTL_SECS, EVENT_TOPIC,
+    state_timing_stats, CoffeeOrder, DomainEvent, OrderStatus, RewardVoucher, StampCard,
+    ANALYTICS_GROUP, ANALYTICS_PROJECT, DEFAULT_STAMPS_REQUIRED, EVENT_TOPIC,
 };
 
-const APP_HTML: &str = include_str!("app.html");
+const KIOSK_HTML: &str = include_str!("kiosk.html");
+const PHONE_HTML: &str = include_str!("phone.html");
+const BARISTA_HTML: &str = include_str!("barista.html");
+const OWNER_HTML: &str = include_str!("owner.html");
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 guestio::guest_p3_read_body!(MAX_BODY_BYTES);
+guestio::guest_p3_bearer!();
 guestio::guest_p3_respond!();
 
 struct Component;
@@ -80,13 +97,26 @@ fn stamps_required() -> u32 {
         .unwrap_or(DEFAULT_STAMPS_REQUIRED)
 }
 
-fn token_ttl_secs() -> i64 {
-    config::get("token-ttl-secs")
+fn config_num<T: std::str::FromStr>(key: &str, default: T, ok: impl Fn(&T) -> bool) -> T {
+    config::get(key)
         .ok()
         .flatten()
-        .and_then(|s| s.trim().parse::<i64>().ok())
-        .filter(|n| (30..=86_400).contains(n))
-        .unwrap_or(DEFAULT_TOKEN_TTL_SECS)
+        .and_then(|s| s.trim().parse::<T>().ok())
+        .filter(ok)
+        .unwrap_or(default)
+}
+
+/// Minutes the shop's clock is ahead of UTC: the owner's hours are the shop's hours.
+fn utc_offset_minutes() -> i32 {
+    config_num("utc-offset-minutes", 0, |n| (-720..=840).contains(n))
+}
+
+fn opening_hour() -> u32 {
+    config_num("opening-hour", 7, |n| *n < 24)
+}
+
+fn closing_hour() -> u32 {
+    config_num("closing-hour", 18, |n| (1..=24).contains(n))
 }
 
 fn now_secs() -> i64 {
@@ -150,10 +180,21 @@ impl Guest for Component {
         };
         let seg: Vec<&str> = route.trim_matches('/').split('/').collect();
 
+        macro_rules! guard {
+            ($check:expr, $body:expr) => {
+                match $check {
+                    Ok(_) => $body,
+                    Err(denied) => denied,
+                }
+            };
+        }
         match (&method, seg.as_slice()) {
             (Method::Get, [""]) | (Method::Get, ["index.html"]) => {
-                respond(200, "text/html; charset=utf-8", APP_HTML)
+                respond(200, "text/html; charset=utf-8", KIOSK_HTML)
             }
+            (Method::Get, ["barista"]) => respond(200, "text/html; charset=utf-8", BARISTA_HTML),
+            (Method::Get, ["owner"]) => respond(200, "text/html; charset=utf-8", OWNER_HTML),
+            (Method::Get, ["m", _]) => respond(200, "text/html; charset=utf-8", PHONE_HTML),
             (Method::Get, ["health"]) => respond(
                 200,
                 "application/json",
@@ -165,24 +206,44 @@ impl Guest for Component {
                 serde_json::json!({
                     "shopName": shop_name(),
                     "stampsRequired": stamps_required(),
-                    "tokenTtlSecs": token_ttl_secs(),
                 })
                 .to_string(),
             ),
-            (Method::Get, ["api", "stats"]) => get_stats(),
-            (Method::Get, ["api", "cards"]) => list_cards(),
-            (Method::Post, ["api", "cards"]) => create_or_get_card(request).await,
-            (Method::Get, ["api", "cards", id]) => get_card_detail(id),
-            (Method::Post, ["api", "cards", id, "claim"]) => claim_stamp(request, id).await,
-            (Method::Post, ["api", "barista", "stamp-qr"]) => issue_stamp_qr(request).await,
-            (Method::Post, ["api", "barista", "redeem"]) => redeem_voucher(request).await,
-            (Method::Get, ["api", "vouchers", code, "qr.svg"]) => voucher_qr_svg(code),
-            (Method::Get, ["api", "orders"]) => list_orders(&query),
-            (Method::Post, ["api", "orders"]) => place_order(request).await,
-            (Method::Post, ["api", "orders", id, "advance"]) => advance_order_ep(request, id).await,
-            (Method::Get, ["api", "orders", id, "qr.svg"]) => order_qr_svg(id),
-            (Method::Get, ["api", "analytics"]) => get_analytics(),
-            (Method::Get, ["api", "events"]) => get_events(),
+            (Method::Post, ["api", "register"]) => shop::register(request).await,
+            (Method::Post, ["api", "login"]) => shop::login(request).await,
+            (Method::Post, ["api", "logout"]) => shop::logout(&request),
+            (Method::Get, ["api", "me"]) => shop::me(&request),
+            (Method::Post, ["api", "staff", "bootstrap"]) => shop::bootstrap(request).await,
+            (Method::Post, ["api", "staff"]) => shop::add_staff(request).await,
+            (Method::Get, ["api", "staff"]) => shop::list_staff(&request),
+            (Method::Post, ["api", "kiosk", "pair"]) => shop::pair_start(request).await,
+            (Method::Get, ["api", "kiosk", "pair", id]) => shop::pair_poll(id),
+            (Method::Post, ["api", "kiosk", "pair", id, "approve"]) => {
+                shop::pair_approve(request, id).await
+            }
+            (Method::Get, ["api", "menu"]) => shop::menu(),
+            (Method::Post, ["api", "orders"]) => shop::place_order(request).await,
+            (Method::Get, ["api", "orders", id, "status"]) => shop::order_status(id),
+            (Method::Get, ["api", "me", "orders"]) => shop::my_orders(&request),
+            (Method::Get, ["api", "me", "card"]) => shop::my_card_detail(&request),
+            (Method::Get, ["api", "me", "offers"]) => shop::my_offers(&request),
+            (Method::Get, ["api", "me", "inbox"]) => shop::my_inbox(&request),
+            (Method::Post, ["api", "me", "inbox", "read"]) => shop::my_inbox_read(&request),
+            (Method::Get, ["api", "orders"]) => guard!(shop::staff(&request), list_orders()),
+            (Method::Post, ["api", "orders", id, "advance"]) => shop::advance(request, id).await,
+            (Method::Post, ["api", "orders", id, "approve"]) => shop::approve(request, id).await,
+            (Method::Post, ["api", "kiosk", "pair", id, "reset"]) => shop::pair_reset(id),
+            (Method::Post, ["api", "kiosk", "pair", id, "close"]) => shop::pair_close(id),
+            (Method::Get, ["api", "analytics", "trends"]) => shop::trends_ep(&request, &query),
+            (Method::Post, ["api", "owner", "demo-data"]) => shop::demo_data(request).await,
+            (Method::Get, ["api", "stats"]) => guard!(shop::staff(&request), get_stats()),
+            (Method::Get, ["api", "analytics"]) => guard!(shop::owner(&request), get_analytics()),
+            (Method::Get, ["api", "events"]) => guard!(shop::owner(&request), get_events()),
+            (Method::Get, ["api", "customers"]) => shop::customers(&request),
+            (Method::Post, ["api", "promos"]) => shop::create_promo(request).await,
+            (Method::Get, ["api", "promos"]) => shop::list_promos(&request),
+            (Method::Post, ["api", "promos", id, "send"]) => shop::send_promo(&request, id),
+            (Method::Post, ["api", "promos", id, "end"]) => shop::end_promo(&request, id),
             (Method::Post, ["api", "tick"]) => tick_consumers(),
             _ => json_err(404, "not_found"),
         }
@@ -202,345 +263,76 @@ async fn parse_json<T: for<'de> Deserialize<'de>>(request: Request) -> Result<T,
     serde_json::from_slice(&body).map_err(|e| format!("invalid json: {e}"))
 }
 
-fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
-    query.split('&').find_map(|pair| {
-        let (k, v) = pair.split_once('=')?;
-        if k == key && !v.is_empty() {
-            Some(v)
-        } else {
-            None
+/// Every record of a collection. `list_records` hands back one page at a time, and stopping at the
+/// first would silently drop everything past it once a shop has real volume.
+fn list_collection(collection: &str) -> Vec<records::Entry> {
+    let mut out = Vec::new();
+    let mut after = String::new();
+    while let Ok(page) = records::list_records(collection, 500, &after) {
+        out.extend(page.entries);
+        if page.next.is_empty() {
+            break;
         }
-    })
+        after = page.next;
+    }
+    out
+}
+
+fn all_of<T: for<'de> Deserialize<'de>>(collection: &str) -> Vec<T> {
+    list_collection(collection)
+        .into_iter()
+        .filter_map(|e| serde_json::from_str::<T>(&e.data).ok())
+        .collect()
 }
 
 fn all_cards() -> Vec<StampCard> {
-    records::list_records("cards", 0, "")
-        .map(|p| {
-            p.entries
-                .into_iter()
-                .filter_map(|e| serde_json::from_str::<StampCard>(&e.data).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    all_of("cards")
 }
 
 fn all_vouchers() -> Vec<RewardVoucher> {
-    records::list_records("vouchers", 0, "")
-        .map(|p| {
-            p.entries
-                .into_iter()
-                .filter_map(|e| serde_json::from_str::<RewardVoucher>(&e.data).ok())
-                .collect()
-        })
-        .unwrap_or_default()
-}
-
-fn all_tokens() -> Vec<StampToken> {
-    records::list_records("tokens", 0, "")
-        .map(|p| {
-            p.entries
-                .into_iter()
-                .filter_map(|e| serde_json::from_str::<StampToken>(&e.data).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    all_of("vouchers")
 }
 
 fn all_orders() -> Vec<CoffeeOrder> {
-    records::list_records("orders", 0, "")
-        .map(|p| {
-            p.entries
-                .into_iter()
-                .filter_map(|e| serde_json::from_str::<CoffeeOrder>(&e.data).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    all_of("orders")
 }
 
 fn all_events() -> Vec<DomainEvent> {
-    records::list_records("events", 0, "")
-        .map(|p| {
-            p.entries
-                .into_iter()
-                .filter_map(|e| serde_json::from_str::<DomainEvent>(&e.data).ok())
-                .collect()
-        })
-        .unwrap_or_default()
+    all_of("events")
 }
 
-fn mint_stamp_token(
-    drink: String,
-    stamps: u32,
-    issued_by: String,
-    origin: Option<&str>,
-) -> Result<(StampToken, String, String), String> {
-    let id = ids::ulid();
-    let suffix = &id[id.len().saturating_sub(8)..];
-    let code = format!("STAMP-{suffix}");
-    let now = now_secs();
-    let ttl = token_ttl_secs();
-    let token = StampToken {
-        id,
-        code: code.clone(),
-        drink: drink.clone(),
-        stamps,
-        issued_by: issued_by.clone(),
-        issued_at: now,
-        expires_at: now + ttl,
-        claimed_by: None,
-        claimed_at: None,
-    };
-    let data = serde_json::to_string(&token).unwrap_or_default();
-    records::create("tokens", &data, &["code".to_string()])
-        .map_err(|e| format!("store error: {e:?}"))?;
-
-    let claim_url = match origin.filter(|o| !o.trim().is_empty()) {
-        Some(o) => format!("{}/?claim={code}", o.trim_end_matches('/')),
-        None => format!("coffee-stamp://claim/{code}"),
-    };
-    let qr_svg = qr::svg(&claim_url, qr::Ecc::Medium, 2).unwrap_or_default();
-    emit_event(
-        "stamp.issued",
-        &issued_by,
-        format!("Minted {code} (+{stamps} stamp for {drink})"),
-        vec![("code", code), ("drink", drink), ("stamps", stamps.to_string())],
-    );
-    Ok((token, claim_url, qr_svg))
-}
-
-#[derive(Deserialize)]
-struct CreateCardReq {
-    name: String,
-    email: String,
-}
-
-async fn create_or_get_card(request: Request) -> Result<Response, ErrorCode> {
-    let req: CreateCardReq = match parse_json(request).await {
-        Ok(v) => v,
-        Err(m) => return json_err(400, &m),
-    };
-    let name = req.name.trim();
-    let email = req.email.trim().to_lowercase();
-    if name.is_empty() || email.is_empty() {
-        return json_err(400, "name and email are required");
-    }
-    if let Some(existing) = all_cards().into_iter().find(|c| c.email == email) {
-        return json_ok(200, serde_json::json!({ "card": existing, "created": false }));
-    }
-    let id = ids::ulid();
-    let card = StampCard {
-        id: id.clone(),
-        customer_name: name.to_string(),
-        email: email.clone(),
-        stamps: 0,
-        total_stamps_earned: 0,
-        free_coffees_earned: 0,
-        free_coffees_redeemed: 0,
-        created_at: now_secs(),
-    };
-    let data = serde_json::to_string(&card).unwrap_or_default();
-    if let Err(e) = records::create("cards", &data, &["id".to_string(), "email".to_string()]) {
-        return json_err(500, &format!("store error: {e:?}"));
-    }
-    emit_event(
-        "card.opened",
-        &card.id,
-        format!("{} opened a loyalty stamp card", card.customer_name),
-        vec![("customer", card.customer_name.clone()), ("email", email)],
-    );
-    json_ok(201, serde_json::json!({ "card": card, "created": true }))
-}
-
-fn list_cards() -> Result<Response, ErrorCode> {
-    let mut cards = all_cards();
-    cards.sort_by_key(|a| std::cmp::Reverse(a.total_stamps_earned));
-    json_ok(
-        200,
-        serde_json::json!({
-            "cards": cards,
-            "stampsRequired": stamps_required(),
-        }),
-    )
+/// A record found through its index (`id` is a field of the document, not the store's record id).
+fn by_field<T: for<'de> Deserialize<'de>>(
+    collection: &str,
+    field: &str,
+    value: &str,
+) -> Option<(String, u64, T)> {
+    let found = records::find_by(collection, field, &serde_json::json!(value).to_string()).ok()?;
+    found
+        .into_iter()
+        .find_map(|e| Some((e.id, e.revision, serde_json::from_str::<T>(&e.data).ok()?)))
 }
 
 fn find_card_record(card_id: &str) -> Option<(String, u64, StampCard)> {
-    let entries = records::list_records("cards", 0, "").ok()?.entries;
-    for e in entries {
-        if let Ok(card) = serde_json::from_str::<StampCard>(&e.data) {
-            if card.id == card_id {
-                return Some((e.id, e.revision, card));
-            }
-        }
-    }
-    None
+    by_field("cards", "id", card_id)
 }
 
 fn find_order_record(order_id: &str) -> Option<(String, u64, CoffeeOrder)> {
-    let entries = records::list_records("orders", 0, "").ok()?.entries;
-    for e in entries {
-        if let Ok(order) = serde_json::from_str::<CoffeeOrder>(&e.data) {
-            if order.id == order_id {
-                return Some((e.id, e.revision, order));
-            }
-        }
-    }
-    None
+    by_field("orders", "id", order_id)
 }
 
-fn get_card_detail(card_id: &str) -> Result<Response, ErrorCode> {
-    let Some((_, _, card)) = find_card_record(card_id) else {
-        return json_err(404, "card_not_found");
-    };
-    let mut vouchers: Vec<RewardVoucher> =
-        all_vouchers().into_iter().filter(|v| v.card_id == card_id).collect();
-    vouchers.sort_by_key(|a| std::cmp::Reverse(a.issued_at));
-    let mut history: Vec<StampToken> =
-        all_tokens().into_iter().filter(|t| t.claimed_by.as_deref() == Some(card_id)).collect();
-    history.sort_by_key(|a| std::cmp::Reverse(a.claimed_at));
-    let mut orders: Vec<CoffeeOrder> =
-        all_orders().into_iter().filter(|o| o.card_id.as_deref() == Some(card_id)).collect();
-    orders.sort_by_key(|a| std::cmp::Reverse(a.placed_at));
-
-    let goal = stamps_required();
-    let remaining = goal.saturating_sub(card.stamps);
-    json_ok(
-        200,
-        serde_json::json!({
-            "card": card,
-            "stampsRequired": goal,
-            "stampsRemaining": remaining,
-            "vouchers": vouchers,
-            "history": history,
-            "orders": orders,
-        }),
-    )
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct IssueStampReq {
-    #[serde(default)]
-    drink: Option<String>,
-    #[serde(default)]
-    stamps: Option<u32>,
-    #[serde(default)]
-    issued_by: Option<String>,
-    #[serde(default)]
-    origin: Option<String>,
-}
-
-async fn issue_stamp_qr(request: Request) -> Result<Response, ErrorCode> {
-    let req: IssueStampReq = match parse_json(request).await {
-        Ok(v) => v,
-        Err(m) => return json_err(400, &m),
-    };
-    let drink = req
-        .drink
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Artisan Espresso".to_string());
-    let stamps = req.stamps.unwrap_or(1).clamp(1, 5);
-    let issued_by = req
-        .issued_by
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Barista Counter".to_string());
-
-    let (token, claim_url, qr_svg) =
-        match mint_stamp_token(drink, stamps, issued_by, req.origin.as_deref()) {
-            Ok(v) => v,
-            Err(m) => return json_err(500, &m),
-        };
-
-    json_ok(
-        201,
-        serde_json::json!({
-            "token": token,
-            "claimUrl": claim_url,
-            "qrSvg": qr_svg,
-        }),
-    )
-}
-
-#[derive(Deserialize)]
-struct ClaimReq {
-    code: String,
-}
-
-async fn claim_stamp(request: Request, card_id: &str) -> Result<Response, ErrorCode> {
-    let req: ClaimReq = match parse_json(request).await {
-        Ok(v) => v,
-        Err(m) => return json_err(400, &m),
-    };
-    let code = req.code.trim().to_string();
-    if code.is_empty() {
-        return json_err(400, "code is required");
-    }
-    let Some((card_rec_id, card_rev, mut card)) = find_card_record(card_id) else {
-        return json_err(404, "card_not_found");
-    };
-    let token_entry = records::list_records("tokens", 0, "").ok().and_then(|p| {
-        p.entries.into_iter().find_map(|e| {
-            let t = serde_json::from_str::<StampToken>(&e.data).ok()?;
-            if t.code == code {
-                Some((e.id, e.revision, t))
-            } else {
-                None
-            }
-        })
-    });
-    let Some((tok_rec_id, tok_rev, mut token)) = token_entry else {
-        return json_err(404, "stamp_code_not_found");
-    };
-
-    let now = now_secs();
-    let goal = stamps_required();
-    let outcome = match apply_claim(&mut card, &mut token, goal, now) {
-        Ok(o) => o,
-        Err(ClaimError::AlreadyClaimed) => return json_err(409, "stamp_already_claimed"),
-        Err(ClaimError::Expired) => return json_err(410, "stamp_code_expired"),
-    };
-
-    if records::update(
-        "tokens",
-        &tok_rec_id,
-        &serde_json::to_string(&token).unwrap_or_default(),
-        tok_rev,
-    )
-    .is_err()
-    {
-        return json_err(409, "stamp_already_claimed");
-    }
-    let _ = records::update(
-        "cards",
-        &card_rec_id,
-        &serde_json::to_string(&card).unwrap_or_default(),
-        card_rev,
-    );
-
-    emit_event(
-        "stamp.claimed",
-        &card.id,
-        format!(
-            "{} claimed +{} stamp for {} ({}/{})",
-            card.customer_name, token.stamps, token.drink, card.stamps, goal
-        ),
-        vec![
-            ("code", token.code.clone()),
-            ("drink", token.drink.clone()),
-            ("stamps", token.stamps.to_string()),
-            ("customer", card.customer_name.clone()),
-        ],
-    );
-
-    let mut new_vouchers = Vec::new();
-    for _ in 0..outcome.vouchers_earned {
+/// Mints `n` free-coffee vouchers for a card.
+pub(crate) fn issue_vouchers(card: &StampCard, n: u32) -> Vec<RewardVoucher> {
+    let mut out = Vec::new();
+    for _ in 0..n {
         let vid = ids::ulid();
-        let vcode = format!("FREE-{}", &vid[vid.len().saturating_sub(8)..]);
+        let code = format!("FREE-{}", &vid[vid.len().saturating_sub(8)..]);
         let voucher = RewardVoucher {
             id: vid,
-            code: vcode.clone(),
+            code: code.clone(),
             card_id: card.id.clone(),
             customer_name: card.customer_name.clone(),
-            issued_at: now,
+            issued_at: now_secs(),
             redeemed: false,
             redeemed_at: None,
             redeemed_by: None,
@@ -553,195 +345,16 @@ async fn claim_stamp(request: Request, card_id: &str) -> Result<Response, ErrorC
         emit_event(
             "voucher.unlocked",
             &card.id,
-            format!("{} unlocked Free Coffee voucher {}", card.customer_name, vcode),
-            vec![("code", vcode), ("customer", card.customer_name.clone())],
+            format!("{} unlocked Free Coffee voucher {}", card.customer_name, code),
+            vec![("code", code), ("customer", card.customer_name.clone())],
         );
-        new_vouchers.push(voucher);
+        out.push(voucher);
     }
-
-    json_ok(
-        200,
-        serde_json::json!({
-            "card": card,
-            "stampsAdded": token.stamps,
-            "stampsRequired": goal,
-            "stampsRemaining": goal.saturating_sub(card.stamps),
-            "vouchersEarned": new_vouchers,
-        }),
-    )
+    out
 }
 
-fn voucher_qr_svg(code: &str) -> Result<Response, ErrorCode> {
-    let payload = format!("coffee-stamp://redeem/{code}");
-    match qr::svg(&payload, qr::Ecc::Medium, 2) {
-        Ok(svg) => respond(200, "image/svg+xml; charset=utf-8", svg),
-        Err(e) => json_err(500, &format!("qr error: {e:?}")),
-    }
-}
-
-#[derive(Deserialize)]
-struct RedeemReq {
-    code: String,
-    #[serde(default)]
-    barista: Option<String>,
-}
-
-async fn redeem_voucher(request: Request) -> Result<Response, ErrorCode> {
-    let req: RedeemReq = match parse_json(request).await {
-        Ok(v) => v,
-        Err(m) => return json_err(400, &m),
-    };
-    let code = req.code.trim().to_string();
-    let barista = req
-        .barista
-        .filter(|s| !s.trim().is_empty())
-        .unwrap_or_else(|| "Barista Counter".to_string());
-
-    let voucher_entry = records::list_records("vouchers", 0, "").ok().and_then(|p| {
-        p.entries.into_iter().find_map(|e| {
-            let v = serde_json::from_str::<RewardVoucher>(&e.data).ok()?;
-            if v.code == code {
-                Some((e.id, e.revision, v))
-            } else {
-                None
-            }
-        })
-    });
-    let Some((v_rec_id, v_rev, mut voucher)) = voucher_entry else {
-        return json_err(404, "voucher_not_found");
-    };
-    let Some((card_rec_id, card_rev, mut card)) = find_card_record(&voucher.card_id) else {
-        return json_err(404, "card_not_found");
-    };
-
-    if let Err(RedeemError::AlreadyRedeemed) =
-        apply_redeem(&mut voucher, &mut card, &barista, now_secs())
-    {
-        return json_err(409, "voucher_already_redeemed");
-    }
-
-    if records::update(
-        "vouchers",
-        &v_rec_id,
-        &serde_json::to_string(&voucher).unwrap_or_default(),
-        v_rev,
-    )
-    .is_err()
-    {
-        return json_err(409, "voucher_already_redeemed");
-    }
-    let _ = records::update(
-        "cards",
-        &card_rec_id,
-        &serde_json::to_string(&card).unwrap_or_default(),
-        card_rev,
-    );
-
-    emit_event(
-        "voucher.redeemed",
-        &card.id,
-        format!("{} redeemed Free Coffee {} ({})", card.customer_name, voucher.code, barista),
-        vec![
-            ("code", voucher.code.clone()),
-            ("customer", card.customer_name.clone()),
-            ("barista", barista),
-        ],
-    );
-
-    json_ok(200, serde_json::json!({ "voucher": voucher, "card": card }))
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct PlaceOrderReq {
-    drink: String,
-    #[serde(default)]
-    size: Option<String>,
-    #[serde(default)]
-    notes: Option<String>,
-    #[serde(default)]
-    stamps: Option<u32>,
-    #[serde(default)]
-    card_id: Option<String>,
-    #[serde(default)]
-    customer_name: Option<String>,
-    #[serde(default)]
-    is_free_reward: bool,
-}
-
-async fn place_order(request: Request) -> Result<Response, ErrorCode> {
-    let req: PlaceOrderReq = match parse_json(request).await {
-        Ok(v) => v,
-        Err(m) => return json_err(400, &m),
-    };
-    let drink = req.drink.trim().to_string();
-    if drink.is_empty() {
-        return json_err(400, "drink is required");
-    }
-    let size = req.size.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Regular".to_string());
-    let notes = req.notes.unwrap_or_default().trim().to_string();
-    let stamps = if req.is_free_reward { 0 } else { req.stamps.unwrap_or(1).clamp(1, 5) };
-    let customer_name = match (&req.customer_name, &req.card_id) {
-        (Some(n), _) if !n.trim().is_empty() => n.trim().to_string(),
-        (_, Some(cid)) => find_card_record(cid)
-            .map(|(_, _, c)| c.customer_name)
-            .unwrap_or_else(|| "Walk-in Guest".to_string()),
-        _ => "Walk-in Guest".to_string(),
-    };
-
-    let existing = all_orders();
-    let order_number = existing.iter().map(|o| o.order_number).max().unwrap_or(100) + 1;
-    let id = ids::ulid();
-    let order = CoffeeOrder {
-        id: id.clone(),
-        order_number,
-        drink: drink.clone(),
-        size: size.clone(),
-        notes,
-        stamps,
-        card_id: req.card_id.clone(),
-        customer_name: customer_name.clone(),
-        is_free_reward: req.is_free_reward,
-        status: OrderStatus::Queued,
-        barista: None,
-        stamp_code: None,
-        claim_url: None,
-        placed_at: now_secs(),
-        brewing_at: None,
-        ready_at: None,
-        picked_up_at: None,
-    };
-    if let Err(e) = records::create(
-        "orders",
-        &serde_json::to_string(&order).unwrap_or_default(),
-        &["status".to_string()],
-    ) {
-        return json_err(500, &format!("store error: {e:?}"));
-    }
-
-    let distinct = req.card_id.unwrap_or_else(|| customer_name.clone());
-    emit_event(
-        "order.placed",
-        &distinct,
-        format!("Order #{} queued: {} ({}) for {}", order_number, drink, size, customer_name),
-        vec![
-            ("order_number", order_number.to_string()),
-            ("drink", drink),
-            ("size", size),
-            ("stamps", stamps.to_string()),
-            ("customer", customer_name),
-        ],
-    );
-
-    json_ok(201, serde_json::json!({ "order": order }))
-}
-
-fn list_orders(query: &str) -> Result<Response, ErrorCode> {
-    let card_filter = query_param(query, "cardId");
+fn list_orders() -> Result<Response, ErrorCode> {
     let mut orders = all_orders();
-    if let Some(cid) = card_filter {
-        orders.retain(|o| o.card_id.as_deref() == Some(cid));
-    }
     orders.sort_by_key(|o| o.order_number);
 
     let queued = orders.iter().filter(|o| o.status == OrderStatus::Queued).count();
@@ -753,7 +366,7 @@ fn list_orders(query: &str) -> Result<Response, ErrorCode> {
     json_ok(
         200,
         serde_json::json!({
-            "orders": orders,
+            "orders": orders.iter().map(shop::order_view).collect::<Vec<_>>(),
             "counts": {
                 "queued": queued,
                 "brewing": brewing,
@@ -764,109 +377,6 @@ fn list_orders(query: &str) -> Result<Response, ErrorCode> {
             "stateTimings": timings,
         }),
     )
-}
-
-#[derive(Deserialize, Default)]
-#[serde(rename_all = "camelCase")]
-struct AdvanceOrderReq {
-    #[serde(default)]
-    status: Option<OrderStatus>,
-    #[serde(default)]
-    barista: Option<String>,
-    #[serde(default)]
-    origin: Option<String>,
-}
-
-async fn advance_order_ep(request: Request, order_id: &str) -> Result<Response, ErrorCode> {
-    let req: AdvanceOrderReq = parse_json(request).await.unwrap_or_default();
-    let Some((rec_id, rev, mut order)) = find_order_record(order_id) else {
-        return json_err(404, "order_not_found");
-    };
-    let barista =
-        req.barista.filter(|s| !s.trim().is_empty()).unwrap_or_else(|| "Barista Marco".to_string());
-    let next = match advance_order(&mut order, req.status, &barista, now_secs()) {
-        Ok(s) => s,
-        Err(e) => return json_err(409, &format!("{e:?}")),
-    };
-
-    // When a paid order becomes Ready, automatically mint its pickup Stamp QR.
-    let mut minted_qr_svg: Option<String> = None;
-    if next == OrderStatus::Ready && !order.is_free_reward && order.stamps > 0 {
-        if let Ok((tok, url, svg)) = mint_stamp_token(
-            order.drink.clone(),
-            order.stamps,
-            barista.clone(),
-            req.origin.as_deref(),
-        ) {
-            order.stamp_code = Some(tok.code);
-            order.claim_url = Some(url);
-            minted_qr_svg = Some(svg);
-        }
-    }
-
-    if records::update("orders", &rec_id, &serde_json::to_string(&order).unwrap_or_default(), rev)
-        .is_err()
-    {
-        return json_err(409, "order_concurrent_update");
-    }
-
-    let distinct = order.card_id.clone().unwrap_or_else(|| order.customer_name.clone());
-    let event_kind = format!("order.{}", next.as_str());
-    let summary = match next {
-        OrderStatus::Brewing => {
-            format!("Order #{} ({}) brewing by {}", order.order_number, order.drink, barista)
-        }
-        OrderStatus::Ready => match &order.stamp_code {
-            Some(code) => format!(
-                "Order #{} ({}) ready for {} — pickup QR {}",
-                order.order_number, order.drink, order.customer_name, code
-            ),
-            None => format!(
-                "Order #{} ({}) ready for {}",
-                order.order_number, order.drink, order.customer_name
-            ),
-        },
-        OrderStatus::PickedUp => {
-            format!(
-                "Order #{} ({}) picked up by {}",
-                order.order_number, order.drink, order.customer_name
-            )
-        }
-        OrderStatus::Queued => format!("Order #{} queued", order.order_number),
-    };
-    emit_event(
-        &event_kind,
-        &distinct,
-        summary,
-        vec![
-            ("order_number", order.order_number.to_string()),
-            ("drink", order.drink.clone()),
-            ("barista", barista),
-            ("customer", order.customer_name.clone()),
-        ],
-    );
-
-    json_ok(
-        200,
-        serde_json::json!({
-            "order": order,
-            "qrSvg": minted_qr_svg,
-        }),
-    )
-}
-
-fn order_qr_svg(order_id: &str) -> Result<Response, ErrorCode> {
-    let Some((_, _, order)) = find_order_record(order_id) else {
-        return json_err(404, "order_not_found");
-    };
-    let payload = order
-        .claim_url
-        .or_else(|| order.stamp_code.map(|c| format!("coffee-stamp://claim/{c}")))
-        .unwrap_or_else(|| format!("coffee-stamp://order/{}", order.order_number));
-    match qr::svg(&payload, qr::Ecc::Medium, 2) {
-        Ok(svg) => respond(200, "image/svg+xml; charset=utf-8", svg),
-        Err(e) => json_err(500, &format!("qr error: {e:?}")),
-    }
 }
 
 fn tick_consumers() -> Result<Response, ErrorCode> {
@@ -941,26 +451,38 @@ fn get_analytics() -> Result<Response, ErrorCode> {
             })
             .collect();
 
-    let top_drinks: Vec<serde_json::Value> =
-        analytics_q::breakdown(&filter("order.placed"), "drink", 8)
-            .unwrap_or_default()
+    // kv-analytics answers `breakdown` with NotSupported (it needs a PostHog-style query provider),
+    // so the drink tallies come from the order records themselves.
+    let orders = all_orders();
+    let tally = |keep: &dyn Fn(&CoffeeOrder) -> bool| -> Vec<serde_json::Value> {
+        let mut counts: Vec<(String, u64)> = Vec::new();
+        for item in orders.iter().filter(|o| keep(o)).flat_map(|o| o.items.iter()) {
+            match counts.iter_mut().find(|(d, _)| *d == item.drink) {
+                Some((_, n)) => *n += u64::from(item.qty),
+                None => counts.push((item.drink.clone(), u64::from(item.qty))),
+            }
+        }
+        counts.sort_by_key(|(d, n)| (std::cmp::Reverse(*n), d.clone()));
+        counts.truncate(8);
+        counts
             .into_iter()
             .map(|(drink, count)| serde_json::json!({ "drink": drink, "count": count }))
-            .collect();
+            .collect()
+    };
+    let top_drinks = tally(&|_| true);
+    let stamped_drinks = tally(&|o| o.card_id.is_some() && o.purchase_approved_at.is_some());
 
-    let stamped_drinks: Vec<serde_json::Value> =
-        analytics_q::breakdown(&filter("stamp.claimed"), "drink", 8)
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(drink, count)| serde_json::json!({ "drink": drink, "count": count }))
-            .collect();
-
-    let total_orders = analytics_q::count(&filter("order.placed")).unwrap_or(0);
-    let unique_orderers = analytics_q::unique_users(&filter("order.placed")).unwrap_or(0);
+    let total_orders = orders.len() as u64;
+    let unique_orderers = {
+        let mut who: Vec<&str> =
+            orders.iter().map(|o| o.card_id.as_deref().unwrap_or(&o.customer_name)).collect();
+        who.sort_unstable();
+        who.dedup();
+        who.len() as u64
+    };
     let total_claims = analytics_q::count(&filter("stamp.claimed")).unwrap_or(0);
     let total_redeemed = analytics_q::count(&filter("voucher.redeemed")).unwrap_or(0);
 
-    let orders = all_orders();
     let timings = state_timing_stats(&orders);
     let pending = bus::pending(EVENT_TOPIC, ANALYTICS_GROUP).unwrap_or(0);
     let total_events = all_events().len();

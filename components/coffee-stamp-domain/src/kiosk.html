@@ -1,0 +1,778 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Roast &amp; Ritual — Order</title>
+<!--
+  Customer kiosk. Served at GET /. Vanilla JS, no assets. Contract: wit/coffee.wit.
+  Stable ids / hooks for the screen recorder:
+    header         #brand  #inboxBtn (+ #inboxBadge)  #signInBtn  #signOutBtn  #idleNote
+    menu           #menu .drink[data-drink]   #sizes .size[data-size]   #mods .mod[data-mod]
+                   (tapping a drink adds one coffee to the cart and makes that line the active one;
+                    size and extras apply to the active line, one coffee at a time)
+    order panel    #cart (the whole panel)  #banner (who the order is for: member / guest, #bannerSignIn)
+                   #summary  #cartLines .line[data-i] (.qtyMinus .qtyPlus .removeLine, .qty output)
+                   #nameInput  #offers .offer[data-promo]  #freeWrap #freeCoffee  #total  #orderBtn
+    signed in      #greeting  #card (#cardDots .dot  #cardText)  #voucherNote  #usualRow .usual (data-i, data-drink)
+    sign-in sheet  #sheet  #pairQr  #pairTimer  #pairRetry  #emailInput  #passInput  #nameField
+                   #loginBtn  #modeToggle  #sheetClose
+    inbox sheet    #inboxSheet  #inboxList  #inboxClose
+    confirmation   #confirm  #confirmNumber  #confirmLine  #confirmStatus  #confirmApproved  #confirmPay
+                   #confirmIdentity  #bindBox (#bindQr  #bindTimer  #bindHelp  #bindDone)  #notYou  #confirmDone
+    feedback       #toast
+-->
+<style>
+  :root {
+    --bg: #17120f; --card: #241c17; --card-2: #2f241d; --accent: #d98a3c; --accent-2: #f4c47a;
+    --ok: #4ade80; --info: #60a5fa; --warn: #fbbf24; --bad: #f87171;
+    --text: #f7efe8; --muted: #b5a395; --border: #3d2e24;
+  }
+  * { box-sizing: border-box; }
+  html { font-size: 16px; }
+  body {
+    margin: 0; min-height: 100vh; color: var(--text); font-size: 28px; line-height: 1.3;
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, system-ui, sans-serif;
+    background: radial-gradient(circle at 50% -10%, #33241a 0%, var(--bg) 62%);
+    -webkit-tap-highlight-color: transparent; user-select: none;
+  }
+  button { font: inherit; color: inherit; cursor: pointer; border: 0; }
+  button:focus-visible, input:focus-visible { outline: 4px solid var(--accent-2); outline-offset: 3px; }
+  .hidden { display: none !important; }
+  .wrap { max-width: 1840px; margin: 0 auto; padding: 28px 40px 40px; }
+
+  header { display: flex; align-items: center; gap: 20px; margin-bottom: 26px; }
+  #brand { display: flex; align-items: center; gap: 16px; flex: 1; font-size: 40px; font-weight: 800; letter-spacing: -.5px; }
+  #brand small { display: block; font-size: 22px; font-weight: 500; color: var(--muted); letter-spacing: 0; }
+  .hbtn { min-height: 72px; padding: 0 30px; border-radius: 40px; background: var(--card-2); border: 2px solid var(--border);
+          font-size: 26px; font-weight: 600; color: var(--muted); position: relative; }
+  .hbtn:hover { color: var(--text); border-color: var(--accent); }
+  #inboxBadge { position: absolute; top: -8px; right: -4px; min-width: 34px; height: 34px; padding: 0 8px; border-radius: 17px;
+                background: var(--accent); color: #1b1109; font-size: 22px; font-weight: 800; display: grid; place-items: center; }
+  #idleNote { font-size: 22px; color: var(--warn); font-weight: 600; }
+
+  main { display: grid; grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); gap: 36px; align-items: start; }
+  h2 { margin: 0 0 16px; font-size: 26px; font-weight: 700; color: var(--accent-2); text-transform: uppercase; letter-spacing: 1.5px; }
+  section { margin-bottom: 24px; }
+  .optrow { display: flex; flex-wrap: wrap; gap: 8px 44px; }
+  .optrow > section { margin-bottom: 24px; }
+
+  #menu { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 18px; }
+  .drink { min-height: 124px; padding: 16px 18px; border-radius: 26px; background: var(--card); border: 3px solid var(--border);
+           text-align: left; display: flex; flex-direction: column; justify-content: space-between; transition: transform .12s, border-color .12s, background .12s; }
+  .drink b { font-size: 32px; line-height: 1.15; }
+  .drink span { font-size: 26px; color: var(--accent-2); font-weight: 700; }
+  .drink:hover { border-color: var(--accent); }
+  .drink:active { transform: scale(.98); }
+  .drink[aria-pressed="true"] { background: linear-gradient(160deg, #6b4220, #3b2616); border-color: var(--accent-2); }
+
+  .row { display: flex; flex-wrap: wrap; gap: 14px; }
+  .seg, .mod, .offer { min-height: 76px; padding: 0 30px; border-radius: 22px; background: var(--card); border: 3px solid var(--border);
+        font-size: 28px; font-weight: 600; transition: background .12s, border-color .12s; }
+  .seg small, .mod small { color: var(--muted); font-size: 22px; margin-left: 8px; font-weight: 500; }
+  .seg:hover, .mod:hover, .offer:hover { border-color: var(--accent); }
+  .seg[aria-pressed="true"], .mod[aria-pressed="true"] { background: var(--accent); color: #1b1109; border-color: var(--accent-2); }
+  .seg[aria-pressed="true"] small, .mod[aria-pressed="true"] small { color: #4a2c10; }
+  .offer { background: #1f3326; border-color: #2f5a3d; color: var(--ok); }
+  .offer[aria-pressed="true"] { background: var(--ok); color: #0c2415; border-color: #b8f5cf; }
+
+  .panel { background: var(--card); border: 2px solid var(--border); border-radius: 30px; padding: 26px; }
+  #cart { position: sticky; top: 20px; }
+  .banner { border-radius: 24px; padding: 14px 22px; font-size: 32px; font-weight: 800; line-height: 1.15; display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+  .banner small { display: block; font-size: 23px; font-weight: 600; opacity: .92; margin-top: 2px; }
+  .banner.member { background: #153322; border: 3px solid var(--ok); color: var(--ok); }
+  .banner.guest { background: #2c2118; border: 3px dashed #7a5a3a; color: var(--accent-2); }
+  .banner button { min-height: 64px; padding: 0 26px; border-radius: 32px; background: var(--accent); color: #1b1109; font-weight: 800; font-size: 24px; white-space: nowrap; }
+  #cartLines { display: grid; gap: 10px; max-height: 36vh; overflow: auto; }
+  #cartLines:empty { display: none; }
+  .line { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px; padding: 10px 12px 10px 18px; border-radius: 22px;
+          background: var(--card-2); border: 3px solid transparent; cursor: pointer; }
+  .line[aria-current="true"] { border-color: var(--accent-2); }
+  .line b { display: block; font-size: 28px; line-height: 1.15; }
+  .line small { display: block; font-size: 22px; color: var(--muted); font-weight: 500; }
+  .line .qty { display: flex; align-items: center; gap: 8px; }
+  .line .qty button { width: 64px; height: 64px; border-radius: 32px; background: var(--card); border: 3px solid var(--border); font-size: 36px; font-weight: 800; line-height: 1; padding: 0; }
+  .line .qty button:hover { border-color: var(--accent); }
+  .line .qty output { min-width: 40px; text-align: center; font-size: 34px; font-weight: 800; }
+  .line .qty .removeLine { width: 52px; height: 52px; font-size: 24px; color: var(--muted); margin-left: 4px; }
+  #sizes[aria-disabled="true"], #mods[aria-disabled="true"] { opacity: .45; }
+  #freeCoffee { width: 100%; min-height: 84px; border-radius: 24px; background: #1f3326; border: 3px solid #2f5a3d; color: var(--ok); font-size: 30px; font-weight: 800; }
+  #freeCoffee[aria-pressed="true"] { background: var(--ok); color: #0c2415; border-color: #b8f5cf; }
+  #nameInput, .field { width: 100%; min-height: 76px; padding: 0 24px; border-radius: 20px; border: 3px solid var(--border);
+          background: #120d0a; color: var(--text); font-size: 28px; user-select: text; }
+  #nameInput::placeholder, .field::placeholder { color: #7d6d60; }
+  #summary { font-size: 28px; font-weight: 700; min-height: 36px; color: var(--muted); }
+  #summary.has { color: var(--text); }
+  .big { width: 100%; min-height: 108px; border-radius: 30px; font-size: 40px; font-weight: 800; letter-spacing: -.3px;
+         background: linear-gradient(180deg, var(--accent-2), var(--accent)); color: #1b1109; box-shadow: 0 10px 0 #8c531a; transition: transform .1s, box-shadow .1s; }
+  .big:active { transform: translateY(6px); box-shadow: 0 4px 0 #8c531a; }
+  .big:disabled { opacity: .4; box-shadow: none; cursor: not-allowed; }
+  #total s { color: var(--muted); font-size: 28px; margin-right: 10px; font-weight: 500; }
+  .stack > * + * { margin-top: 18px; }
+
+  #greeting { font-size: 34px; font-weight: 800; }
+  #cardDots { display: flex; flex-wrap: wrap; gap: 10px; margin: 12px 0 8px; }
+  .dot { width: 46px; height: 46px; border-radius: 50%; border: 4px dashed #5a4636; display: grid; place-items: center; font-size: 26px; }
+  .dot.on { border: 4px solid var(--accent-2); background: #5a3818; }
+  #cardText { color: var(--muted); font-size: 26px; }
+  #voucherNote { margin-top: 16px; padding: 16px 20px; border-radius: 20px; background: #1f3326; border: 2px solid #2f5a3d; color: var(--ok); font-weight: 700; font-size: 28px; }
+  #usualRow { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 14px; }
+  .usual { min-height: 80px; padding: 8px 22px; border-radius: 22px; background: var(--card-2); border: 3px solid var(--border); text-align: left; font-size: 28px; font-weight: 700; display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+  .usual small { display: block; font-size: 22px; color: var(--muted); font-weight: 500; }
+  .usual:hover { border-color: var(--accent); }
+  .usual i { font-style: normal; color: var(--accent-2); font-size: 26px; white-space: nowrap; }
+
+  #signStrip { margin-top: 6px; }
+  #signInBtn { width: 100%; min-height: 84px; border-radius: 26px; background: transparent; border: 3px dashed #5a4636; color: var(--muted); font-size: 28px; font-weight: 600; }
+  #signInBtn:hover { color: var(--text); border-color: var(--accent); }
+
+  .overlay { position: fixed; inset: 0; z-index: 40; background: rgba(8, 5, 3, .86); display: grid; place-items: center; padding: 24px; overflow: auto; }
+  #sheet { z-index: 60; }
+  .sheet { width: min(1100px, 100%); background: var(--card); border: 3px solid var(--border); border-radius: 36px; padding: 36px; max-height: 100%; overflow: auto; }
+  .sheet h3 { margin: 0 0 8px; font-size: 44px; letter-spacing: -.5px; }
+  .sheet p.sub { margin: 0 0 24px; color: var(--muted); font-size: 28px; }
+  .close { float: right; min-height: 64px; min-width: 64px; border-radius: 32px; background: var(--card-2); font-size: 32px; }
+  .paths { display: grid; grid-template-columns: 1.1fr 1fr; gap: 32px; align-items: start; }
+  #pairBox { text-align: center; background: #fff; border-radius: 28px; padding: 22px; color: #111; }
+  #pairQr svg { width: min(100%, 420px); height: auto; display: block; margin: 0 auto; }
+  #pairTimer { margin-top: 12px; font-size: 26px; font-weight: 700; color: #4a3020; }
+  #pairHelp { font-size: 32px; font-weight: 800; margin: 18px 0 0; text-align: center; }
+  #pairRetry { margin-top: 14px; }
+  .small-btn { min-height: 72px; padding: 0 34px; border-radius: 22px; background: var(--accent); color: #1b1109; font-weight: 800; font-size: 28px; }
+  .ghost { background: transparent; color: var(--muted); border: 3px solid var(--border); }
+  .or { color: var(--muted); font-size: 22px; letter-spacing: 2px; text-transform: uppercase; margin: 0 0 14px; }
+
+  .msg { padding: 20px 24px; border-radius: 22px; background: var(--card-2); border: 2px solid var(--border); margin-bottom: 14px; }
+  .msg.unread { border-color: var(--accent); }
+  .msg b { display: block; font-size: 30px; margin-bottom: 4px; }
+  .msg span { color: var(--muted); font-size: 26px; }
+  .msg time { display: block; margin-top: 6px; font-size: 20px; color: #8a7767; }
+
+  #confirm { background: radial-gradient(circle at 50% 30%, #4a2d17, #120c08 70%); text-align: center; }
+  #confirm .inner { width: min(1500px, 100%); display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 56px; align-items: center; }
+  #confirm .inner.solo { grid-template-columns: minmax(0, 900px); justify-content: center; }
+  #confirmNumber { font-size: 110px; font-weight: 900; letter-spacing: -3px; line-height: 1.05; margin: 0; color: var(--accent-2); }
+  #confirmLine { font-size: 44px; font-weight: 700; margin: 8px 0 28px; }
+  .chips { display: flex; flex-wrap: wrap; gap: 14px; justify-content: center; align-items: center; }
+  #confirmStatus { display: inline-block; padding: 20px 50px; border-radius: 60px; font-size: 42px; font-weight: 800; background: var(--card-2); border: 3px solid var(--border); }
+  #confirmStatus[data-s="brewing"] { background: #1c2b44; border-color: var(--info); color: #a9cdfd; }
+  #confirmStatus[data-s="ready"], #confirmStatus[data-s="picked_up"] { background: #153322; border-color: var(--ok); color: var(--ok); }
+  #confirmApproved { display: inline-block; padding: 20px 40px; border-radius: 60px; font-size: 38px; font-weight: 800; background: #153322; border: 3px solid var(--ok); color: var(--ok); }
+  #confirmPay { margin: 26px 0 0; font-size: 44px; font-weight: 800; color: var(--accent-2); }
+  #confirmIdentity { margin: 26px auto 0; max-width: 900px; justify-content: center; text-align: center; font-size: 40px; padding: 18px 26px; }
+  #confirmIdentity small { font-size: 27px; }
+  .btnrow { display: flex; gap: 18px; justify-content: center; flex-wrap: wrap; margin-top: 24px; }
+  .btnrow button { margin-top: 0 !important; }
+  #confirmIdentity > div { width: 100%; }
+  #bindBox { text-align: center; width: 520px; }
+  #bindQrWrap { background: #fff; border-radius: 28px; padding: 22px; color: #111; }
+  #bindQr svg { width: 100%; height: auto; display: block; }
+  #bindTimer { margin-top: 10px; font-size: 26px; font-weight: 700; color: #4a3020; }
+  #bindHelp { margin: 18px 0 0; font-size: 34px; font-weight: 800; }
+  #bindDone { padding: 26px 30px; border-radius: 28px; font-size: 38px; font-weight: 800; background: #153322; border: 3px solid var(--ok); color: var(--ok); }
+  #notYou { margin-top: 24px; min-height: 72px; padding: 0 36px; border-radius: 36px; background: transparent; border: 3px solid var(--border); font-size: 28px; font-weight: 700; color: var(--muted); }
+  #notYou:hover { color: var(--text); border-color: var(--accent); }
+  #confirmDone { margin-top: 24px; min-height: 84px; padding: 0 48px; border-radius: 42px; background: var(--card-2); border: 3px solid var(--border); font-size: 30px; font-weight: 700; color: var(--muted); }
+  #confirmHint { margin-top: 22px; color: var(--muted); font-size: 28px; min-height: 36px; }
+
+  #toast { position: fixed; left: 50%; bottom: 36px; transform: translateX(-50%) translateY(30px); z-index: 90; max-width: 90vw;
+           background: #fff; color: #1b1109; font-weight: 700; font-size: 28px; padding: 20px 34px; border-radius: 40px; opacity: 0; pointer-events: none;
+           transition: opacity .2s, transform .2s; box-shadow: 0 14px 40px #000a; }
+  #toast.show { opacity: 1; transform: translateX(-50%); }
+  #toast.bad { background: var(--bad); }
+
+  @media (max-width: 1100px) {
+    body { font-size: 22px; }
+    .wrap { padding: 16px 16px 40px; }
+    main { grid-template-columns: 1fr; }
+    #cart { position: static; }
+    #brand { font-size: 30px; } #brand small { font-size: 18px; }
+    .hbtn { min-height: 72px; padding: 0 20px; font-size: 22px; }
+    #menu { grid-template-columns: repeat(2, 1fr); gap: 12px; }
+    .drink { min-height: 120px; } .drink b { font-size: 26px; } .drink span { font-size: 22px; }
+    .seg, .mod, .offer { padding: 0 20px; font-size: 24px; }
+    .big { font-size: 32px; min-height: 96px; }
+    .paths { grid-template-columns: 1fr; }
+    .sheet { padding: 22px; } .sheet h3 { font-size: 34px; }
+    #confirm .inner { grid-template-columns: 1fr; gap: 24px; }
+    #bindBox { width: 100%; max-width: 420px; margin: 0 auto; }
+    #confirmNumber { font-size: 64px; } #confirmLine { font-size: 30px; } #confirmStatus { font-size: 30px; padding: 16px 30px; }
+    #confirmApproved { font-size: 28px; padding: 14px 28px; } #confirmPay { font-size: 32px; } #bindHelp { font-size: 26px; }
+    .line { grid-template-columns: 1fr; gap: 8px; padding: 12px 14px; }
+    .line .qty { justify-content: flex-end; }
+    .line .qty button { width: 56px; height: 56px; }
+    .banner { flex-wrap: wrap; font-size: 28px; } .banner button { min-height: 56px; }
+    #confirmIdentity { font-size: 32px; }
+  }
+  @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <header>
+    <div id="brand"><span aria-hidden="true">☕</span><div><span id="shopName">Roast &amp; Ritual</span><small>Tap a drink. That's it.</small></div></div>
+    <span id="idleNote" class="hidden" role="status"></span>
+    <button id="inboxBtn" class="hbtn hidden" aria-label="Open your messages">🔔 Messages<span id="inboxBadge" class="hidden" aria-label="unread">0</span></button>
+    <button id="signOutBtn" class="hbtn hidden" aria-label="Sign out">Sign out</button>
+  </header>
+
+  <main>
+    <div>
+      <section id="usualWrap" class="hidden" aria-labelledby="h-usual"><h2 id="h-usual">Order again</h2><div id="usualRow"></div></section>
+      <section aria-labelledby="h-drink"><h2 id="h-drink">1 · Pick your drink</h2><div id="menu" role="group" aria-label="Drinks"></div></section>
+      <div class="optrow">
+        <section aria-labelledby="h-size"><h2 id="h-size">2 · Size</h2><div id="sizes" class="row" role="group" aria-label="Size"></div></section>
+        <section aria-labelledby="h-mods"><h2 id="h-mods">3 · Make it yours</h2><div id="mods" class="row" role="group" aria-label="Extras"></div></section>
+      </div>
+    </div>
+
+    <aside class="stack">
+      <div id="cart" class="panel stack">
+        <div id="banner" class="banner guest" role="status" aria-live="polite"></div>
+        <div id="summary" aria-live="polite">Pick a drink to start</div>
+        <div id="cartLines" role="list" aria-label="Your order"></div>
+        <input id="nameInput" class="field" type="text" maxlength="24" placeholder="Your first name (optional)" aria-label="Your first name, optional" autocomplete="off" />
+        <div id="offersWrap" class="hidden"><h2>Your offers</h2><div id="offers" class="row"></div></div>
+        <div id="freeWrap" class="hidden"><button id="freeCoffee" aria-pressed="false">🎁 Use my free coffee</button></div>
+        <button id="orderBtn" class="big" disabled><span id="total">Order</span></button>
+      </div>
+
+      <div id="signedIn" class="panel stack hidden">
+        <div id="greeting"></div>
+        <div id="card"><div id="cardDots" aria-hidden="true"></div><div id="cardText"></div><div id="voucherNote" class="hidden"></div></div>
+      </div>
+
+      <div id="signStrip"><button id="signInBtn">Sign in for stamps &amp; offers</button></div>
+    </aside>
+  </main>
+</div>
+
+<div id="sheet" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="sheetTitle">
+  <div class="sheet">
+    <button id="sheetClose" class="close" aria-label="Close">✕</button>
+    <h3 id="sheetTitle">Sign in</h3>
+    <p class="sub">Collect stamps, get offers, re-order in one tap.</p>
+    <div class="paths">
+      <div>
+        <div id="pairBox">
+          <div id="pairQr" aria-label="Shop sign-in QR code"></div>
+          <div id="pairTimer"></div>
+        </div>
+        <p id="pairHelp">Scan with your phone, tap “It was me”</p>
+        <div style="text-align:center"><button id="pairRetry" class="small-btn hidden">Show a new code</button></div>
+      </div>
+      <div class="stack">
+        <p class="or">or with email</p>
+        <div id="nameField" class="hidden"><input id="nameFieldInput" class="field" type="text" placeholder="Your name" aria-label="Your name" autocomplete="name" /></div>
+        <input id="emailInput" class="field" type="email" placeholder="Email" aria-label="Email" autocomplete="email" />
+        <input id="passInput" class="field" type="password" placeholder="Password" aria-label="Password" autocomplete="current-password" />
+        <button id="loginBtn" class="small-btn" style="width:100%">Sign in</button>
+        <button id="modeToggle" class="small-btn ghost" style="width:100%">Create an account</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<div id="inboxSheet" class="overlay hidden" role="dialog" aria-modal="true" aria-labelledby="inboxTitle">
+  <div class="sheet">
+    <button id="inboxClose" class="close" aria-label="Close">✕</button>
+    <h3 id="inboxTitle">Messages</h3>
+    <p class="sub">Offers and news from the shop.</p>
+    <div id="inboxList"></div>
+  </div>
+</div>
+
+<div id="confirm" class="overlay hidden" role="dialog" aria-modal="true" aria-live="polite">
+  <div class="inner" id="confirmInner">
+    <div>
+      <p id="confirmNumber">#0</p>
+      <p id="confirmLine">We'll call your name</p>
+      <div class="chips"><span id="confirmStatus" data-s="queued">In the queue</span><span id="confirmApproved" class="hidden">Paid ✓</span></div>
+      <p id="confirmPay"></p>
+      <div id="confirmIdentity" class="banner guest" role="status"></div>
+      <div id="confirmHint"></div>
+      <div class="btnrow"><button id="notYou">Not you?</button><button id="confirmDone">Done</button></div>
+    </div>
+    <div id="bindBox" class="hidden">
+      <div id="bindQrWrap"><div id="bindQr" aria-label="Scan to collect a stamp for this order"></div><div id="bindTimer"></div></div>
+      <p id="bindHelp">Scan with your phone to collect a stamp</p>
+      <div id="bindDone" class="hidden">Stamp will count when you pay ✓</div>
+    </div>
+  </div>
+</div>
+
+<div id="toast" role="status" aria-live="assertive"></div>
+
+<script>
+(() => {
+  const $ = (id) => document.getElementById(id);
+  const eur = (c) => "€" + (Math.max(0, c) / 100).toFixed(2);
+  const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+  const first = (n) => String(n || "").trim().split(/\s+/)[0];
+
+  // A shared terminal: tokens live in memory only, never in storage.
+  const S = { menu: null, cart: [], active: -1, promo: null, free: false,
+              token: null, me: null, card: null, offers: [], orders: [], usual: [], busy: false };
+  let toastT = 0, idleT = 0, idleTick = 0, idleLeft = 0, pair = null;
+  const IDLE_SECS = 90, WARN_SECS = 15, MAX_COFFEES = 12, CONFIRM_IDLE_MS = 120000;
+
+  function toast(msg, bad) {
+    const t = $("toast"); t.textContent = msg; t.classList.toggle("bad", !!bad); t.classList.add("show");
+    clearTimeout(toastT); toastT = setTimeout(() => t.classList.remove("show"), 3600);
+  }
+
+  async function api(path, opts = {}) {
+    const headers = { "content-type": "application/json" };
+    if (S.token && !opts.anon) headers.authorization = "Bearer " + S.token;
+    let r;
+    try { r = await fetch(path, { method: opts.method || "GET", headers, keepalive: !!opts.keepalive, body: opts.body ? JSON.stringify(opts.body) : undefined }); }
+    catch { throw new Error("We can't reach the shop right now. Please try again."); }
+    const d = await r.json().catch(() => ({}));
+    if (!r.ok) {
+      if (r.status === 401 && S.token && !opts.anon) { signOut(true); throw new Error("You were signed out. Please sign in again."); }
+      const e = new Error(d.error || d.message || "Something went wrong. Please try again."); e.status = r.status; throw e;
+    }
+    return d;
+  }
+
+  /* ---------- menu, cart & prices ---------- */
+  const drinkOf = (n) => S.menu?.drinks.find((d) => d.name === n);
+  const sizeOf = (n) => S.menu?.sizes.find((s) => s.name === n);
+  const modOf = (n) => S.menu?.mods.find((m) => m.name === n);
+  const unitPrice = (l) => {
+    const d = drinkOf(l.drink); if (!d) return 0;
+    return d.priceCents + (sizeOf(l.size)?.extraCents || 0) + l.mods.reduce((a, m) => a + (modOf(m)?.extraCents || 0), 0);
+  };
+  const keyOf = (l) => [l.drink, l.size, ...[...l.mods].sort()].join("|");
+  const coffees = () => S.cart.reduce((a, l) => a + l.qty, 0);
+  const activeLine = () => S.cart[S.active] || null;
+  const activeOffer = () => S.offers.find((o) => o.id === S.promo);
+  const freeVouchers = () => (S.card?.vouchers || []).filter((v) => !v.redeemed && !v.redeemedAt && v.status !== "redeemed");
+
+  function totals() {
+    const gross = S.cart.reduce((a, l) => a + unitPrice(l) * l.qty, 0);
+    let disc = 0;
+    if (S.free && S.cart.length) disc = unitPrice(S.cart[0]);
+    else if (activeOffer()) disc = Math.floor((gross * activeOffer().percentOff) / 100);
+    return { gross, disc, net: gross - disc };
+  }
+
+  function addUnit(drink) {
+    if (coffees() >= MAX_COFFEES) return toast(`That's the most we can make in one order (${MAX_COFFEES}).`, true);
+    const line = { drink, size: S.menu.sizes[0]?.name || "Regular", mods: [] };
+    const i = S.cart.findIndex((l) => keyOf(l) === keyOf(line));
+    if (i >= 0) { S.cart[i].qty += 1; S.active = i; } else { S.cart.push({ ...line, qty: 1 }); S.active = S.cart.length - 1; }
+    renderCart();
+  }
+
+  // Size and extras change ONE coffee: the active line splits a unit off when it holds several.
+  function editActive(change) {
+    const l = activeLine();
+    if (!l) return toast("Pick a drink first.");
+    const next = { drink: l.drink, size: l.size, mods: [...l.mods] };
+    change(next);
+    if (keyOf(next) === keyOf(l)) return;
+    const j = S.cart.findIndex((x, i) => i !== S.active && keyOf(x) === keyOf(next));
+    if (l.qty === 1) {
+      if (j < 0) { Object.assign(l, next); }
+      else { S.cart[j].qty += 1; S.cart.splice(S.active, 1); S.active = j > S.active ? j - 1 : j; }
+    } else {
+      l.qty -= 1;
+      if (j >= 0) { S.cart[j].qty += 1; S.active = j; } else { S.cart.push({ ...next, qty: 1 }); S.active = S.cart.length - 1; }
+    }
+    renderCart();
+  }
+
+  function renderMenu() {
+    $("menu").innerHTML = S.menu.drinks.map((d) =>
+      `<button class="drink" data-drink="${esc(d.name)}" aria-pressed="false"><b>${esc(d.name)}</b><span>${eur(d.priceCents)}</span></button>`).join("");
+    $("sizes").innerHTML = S.menu.sizes.map((s) =>
+      `<button class="seg size" data-size="${esc(s.name)}" aria-pressed="false">${esc(s.name)}${s.extraCents ? `<small>+${eur(s.extraCents)}</small>` : ""}</button>`).join("");
+    $("mods").innerHTML = S.menu.mods.map((m) =>
+      `<button class="mod" data-mod="${esc(m.name)}" aria-pressed="false">${esc(m.name)}<small>+${eur(m.extraCents)}</small></button>`).join("");
+    renderCart();
+  }
+
+  function renderBanner() {
+    const el = $("banner");
+    if (S.token && S.me) {
+      el.className = "banner member";
+      el.innerHTML = `<div>Signed in as ${esc(first(S.me.name) || "you")} ★<small>stamps · offers · free coffee</small></div>`;
+    } else {
+      el.className = "banner guest";
+      el.innerHTML = `<div>Guest<small>no stamps or offers. Sign in to collect</small></div><button id="bannerSignIn">Sign in</button>`;
+      $("bannerSignIn").addEventListener("click", openSheet);
+    }
+  }
+
+  function renderCart() {
+    const act = activeLine();
+    document.querySelectorAll(".drink").forEach((b) => b.setAttribute("aria-pressed", String(!!act && b.dataset.drink === act.drink)));
+    document.querySelectorAll(".size").forEach((b) => b.setAttribute("aria-pressed", String(!!act && b.dataset.size === act.size)));
+    document.querySelectorAll(".mod").forEach((b) => b.setAttribute("aria-pressed", String(!!act && act.mods.includes(b.dataset.mod))));
+    $("sizes").setAttribute("aria-disabled", String(!act)); $("mods").setAttribute("aria-disabled", String(!act));
+    document.querySelectorAll(".offer").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.promo === S.promo)));
+    const showFree = !!S.token && freeVouchers().length > 0;
+    $("freeWrap").classList.toggle("hidden", !showFree);
+    if (!showFree) S.free = false;
+    $("freeCoffee").setAttribute("aria-pressed", String(S.free));
+
+    renderBanner();
+    const n = coffees();
+    $("summary").textContent = n ? `${n} ${n === 1 ? "coffee" : "coffees"}` : "Pick a drink to start";
+    $("summary").classList.toggle("has", n > 0);
+    $("cartLines").innerHTML = S.cart.map((l, i) => {
+      const extras = [l.size, ...l.mods].map(esc).join(" · ");
+      return `<div class="line" role="listitem" data-i="${i}" aria-current="${i === S.active}"><div><b>${esc(l.drink)}</b><small>${extras} · ${eur(unitPrice(l))}</small></div>` +
+        `<div class="qty"><button class="qtyMinus" aria-label="One fewer ${esc(l.drink)}">−</button><output aria-live="polite">${l.qty}</output><button class="qtyPlus" aria-label="One more ${esc(l.drink)}">+</button>` +
+        `<button class="removeLine" aria-label="Remove ${esc(l.drink)}">✕</button></div></div>`;
+    }).join("");
+    const btn = $("orderBtn");
+    if (!n) { $("total").textContent = "Order"; btn.disabled = true; return; }
+    const t = totals();
+    $("total").innerHTML = t.disc ? `Order · <s>${eur(t.gross)}</s>${eur(t.net)}` : `Order · ${eur(t.net)}`;
+    btn.disabled = S.busy;
+  }
+
+  document.addEventListener("click", (e) => {
+    const el = e.target.closest("button"); if (!el) return;
+    const lineEl = el.closest(".line");
+    if (lineEl && (el.classList.contains("qtyMinus") || el.classList.contains("qtyPlus") || el.classList.contains("removeLine"))) {
+      const i = +lineEl.dataset.i, l = S.cart[i]; if (!l) return;
+      if (el.classList.contains("qtyPlus")) { if (coffees() >= MAX_COFFEES) return toast(`That's the most we can make in one order (${MAX_COFFEES}).`, true); l.qty += 1; S.active = i; }
+      else if (el.classList.contains("qtyMinus")) { l.qty -= 1; if (l.qty <= 0) { S.cart.splice(i, 1); S.active = Math.min(S.active, S.cart.length - 1); } else S.active = i; }
+      else { S.cart.splice(i, 1); S.active = Math.min(S.active, S.cart.length - 1); }
+      renderCart();
+    }
+    else if (el.classList.contains("drink")) addUnit(el.dataset.drink);
+    else if (el.classList.contains("size")) editActive((n) => { n.size = el.dataset.size; });
+    else if (el.classList.contains("mod")) editActive((n) => { const m = el.dataset.mod; n.mods = n.mods.includes(m) ? n.mods.filter((x) => x !== m) : [...n.mods, m]; });
+    else if (el.classList.contains("offer")) { S.promo = S.promo === el.dataset.promo ? null : el.dataset.promo; if (S.promo) S.free = false; renderCart(); }
+    else if (el.id === "freeCoffee") { S.free = !S.free; if (S.free) S.promo = null; renderCart(); }
+    else if (el.classList.contains("usual")) {
+      const pick = S.usual[+el.dataset.i]; if (!pick) return;
+      S.cart = []; let room = MAX_COFFEES;
+      for (const it of pick.items) { const q = Math.min(it.qty, room); if (q > 0) S.cart.push({ drink: it.drink, size: it.size, mods: [...it.mods], qty: q }); room -= q; }
+      S.active = 0; renderCart(); toast("In your cart. Tap Order when you're ready.");
+    }
+  });
+  // tapping a line (not its buttons) makes it the one that size and extras edit
+  $("cartLines").addEventListener("click", (e) => {
+    const lineEl = e.target.closest(".line"); if (!lineEl || e.target.closest("button")) return;
+    S.active = +lineEl.dataset.i; renderCart();
+  });
+
+  function resetCart() { S.cart = []; S.active = -1; S.promo = null; S.free = false; $("nameInput").value = ""; renderCart(); }
+
+  /* ---------- ordering ---------- */
+  $("orderBtn").addEventListener("click", async () => {
+    if (!S.cart.length || S.busy) return;
+    S.busy = true; $("orderBtn").disabled = true;
+    try {
+      const body = { items: S.cart.map((l) => ({ drink: l.drink, size: l.size, mods: l.mods, qty: l.qty })) };
+      if (S.token) { if (S.promo) body.promoId = S.promo; if (S.free) body.freeCoffee = true; }
+      else if ($("nameInput").value.trim()) body.name = $("nameInput").value.trim();
+      const res = await api("/api/orders", { method: "POST", body });
+      resetCart(); showConfirm(res.order, res.bind);
+      if (S.token) refreshMember();
+    } catch (e) { toast(e.message, true); }
+    finally { S.busy = false; renderCart(); }
+  });
+
+  /* ---------- the order's screen: status, who it is for, the QR ---------- */
+  const STATUS = { queued: ["In the queue", "We have your order."], brewing: ["Brewing ☕", "Your drink is being made."],
+                   ready: ["Ready! ✅", "Pick it up at the counter."], picked_up: ["Enjoy! ✅", "Thanks for stopping by."] };
+  let pollT = 0, confirmIdleT = 0, pickedT = 0;
+  const C = { id: null, number: null, status: "queued", approved: false, boundTo: null, charge: 0, free: false, bind: null, bindTimer: 0, bindPoll: 0, bindState: "none" };
+
+  function paintIdentity() {
+    const el = $("confirmIdentity");
+    if (C.boundTo) {
+      el.className = "banner member";
+      el.innerHTML = `<div>${esc(first(C.boundTo))} ★<small>${C.approved ? "Stamp collected ✓" : "your stamp counts when you pay"}</small></div>`;
+    } else {
+      el.className = "banner guest";
+      el.innerHTML = `<div>Guest<small>no stamp for this order</small></div>`;
+    }
+    $("confirmLine").textContent = C.boundTo ? `We'll call ${first(C.boundTo)}` : ($("confirmLine").dataset.guest || "We'll call your name");
+  }
+  function paintPay() {
+    $("confirmApproved").classList.toggle("hidden", !C.approved);
+    $("confirmPay").classList.toggle("hidden", C.approved);
+    $("confirmPay").textContent = C.charge <= 0 ? "Nothing to pay — it's on us 🎁" : `Pay ${eur(C.charge)} at the counter`;
+    $("notYou").classList.toggle("hidden", C.approved);
+  }
+  function setConfirmStatus(s) {
+    const [label, hint] = STATUS[s] || STATUS.queued;
+    const el = $("confirmStatus"); el.textContent = label; el.dataset.s = s; $("confirmHint").textContent = hint;
+  }
+  // the QR is for guests; once bound (or for a member's order) it is replaced by a note
+  function paintBind() {
+    const showQr = C.bindState === "qr", showDone = !!C.boundTo || C.bindState === "closed";
+    if (!showQr) $("bindQr").innerHTML = "";
+    $("bindBox").classList.toggle("hidden", !(showQr || C.boundTo));
+    $("bindQrWrap").classList.toggle("hidden", !showQr);
+    $("bindHelp").classList.toggle("hidden", !showQr);
+    $("bindDone").classList.toggle("hidden", !C.boundTo);
+    $("confirmInner").classList.toggle("solo", !(showQr || C.boundTo));
+    if (C.bindState === "expired" && !C.boundTo) $("confirmHint").textContent = "The scan window has closed. Tap “Not you?” for a new code.";
+    void showDone;
+  }
+
+  function armConfirmIdle() {
+    clearTimeout(confirmIdleT);
+    if (!$("confirm").classList.contains("hidden")) confirmIdleT = setTimeout(closeConfirm, CONFIRM_IDLE_MS);
+  }
+
+  function stopBind() { clearInterval(C.bindTimer); clearInterval(C.bindPoll); C.bindTimer = C.bindPoll = 0; }
+  function startBind(bind) {
+    stopBind(); C.bind = bind || null;
+    if (!bind || !bind.id) { C.bindState = "none"; paintBind(); return; }
+    if (C.boundTo) { C.bindState = "bound"; paintBind(); return; }
+    C.bindState = bind.qrSvg ? "qr" : "none";
+    $("bindQr").innerHTML = bind.qrSvg || "";
+    let left = bind.ttlSecs || 120;
+    const paint = () => { $("bindTimer").textContent = `Code valid for ${Math.floor(left / 60)}:${String(left % 60).padStart(2, "0")}`; };
+    paint(); paintBind();
+    const mine = bind.id;
+    C.bindTimer = setInterval(() => { left -= 1; if (left <= 0) { stopBind(); C.bindState = "expired"; $("bindQr").innerHTML = ""; paintBind(); } else paint(); }, 1000);
+    C.bindPoll = setInterval(async () => {
+      try {
+        const p = await api(`/api/kiosk/pair/${encodeURIComponent(mine)}`, { anon: true });
+        if (!C.bind || C.bind.id !== mine) return;
+        if (p.status === "approved" || p.status === "consumed") { stopBind(); await refreshStatus(); if (C.boundTo) { C.bindState = "bound"; paintBind(); } }
+        else if (p.status === "expired" || p.status === "closed" || p.status === "denied") { stopBind(); C.bindState = "expired"; $("bindQr").innerHTML = ""; paintBind(); }
+      } catch { /* transient */ }
+    }, 1000);
+  }
+
+  async function refreshStatus() {
+    if (!C.id) return;
+    const s = await api(`/api/orders/${encodeURIComponent(C.id)}/status`, { anon: true });
+    const wasApproved = C.approved;
+    C.status = s.status; C.approved = !!s.approved; C.boundTo = s.boundTo || null; if (s.chargeCents != null) C.charge = s.chargeCents;
+    setConfirmStatus(s.status); paintIdentity(); paintPay(); paintBind();
+    if (C.approved && !wasApproved && S.token) refreshMember();
+    if (s.status === "picked_up" && !pickedT) pickedT = setTimeout(closeConfirm, 12000);
+  }
+
+  function showConfirm(order, bind) {
+    clearInterval(pollT); clearTimeout(pickedT); pickedT = 0; stopBind();
+    Object.assign(C, { id: order.id, number: order.orderNumber, status: order.status || "queued", approved: !!order.purchaseApprovedAt,
+                       boundTo: order.boundTo || null, charge: order.chargeCents ?? 0, free: !!order.freeCoffee, bind: null, bindState: "none" });
+    $("confirmLine").dataset.guest = order.customerName && order.customerName !== "Guest" ? `We'll call ${order.customerName}` : "We'll call your name";
+    $("confirmNumber").textContent = "Order #" + order.orderNumber;
+    $("confirm").classList.remove("hidden"); $("confirmDone").focus();
+    setConfirmStatus(C.status); paintIdentity(); paintPay(); startBind(bind); paintBind(); armConfirmIdle();
+    pollT = setInterval(() => refreshStatus().catch(() => { /* keep trying; the counter still has the order */ }), 2000);
+  }
+
+  function closeConfirm() {
+    clearInterval(pollT); clearTimeout(confirmIdleT); clearTimeout(pickedT); pickedT = 0; stopBind();
+    if (C.bind?.id && !$("confirm").classList.contains("hidden")) api(`/api/kiosk/pair/${encodeURIComponent(C.bind.id)}/close`, { method: "POST", anon: true, keepalive: true }).catch(() => {});
+    $("confirm").classList.add("hidden"); C.bind = null; C.id = null;
+  }
+
+  // "Not you?": the order goes back to a guest order with a fresh QR
+  $("notYou").addEventListener("click", async () => {
+    if (!C.bind?.id) return;
+    $("notYou").disabled = true;
+    try {
+      const r = await api(`/api/kiosk/pair/${encodeURIComponent(C.bind.id)}/reset`, { method: "POST", anon: true });
+      C.boundTo = null; await refreshStatus(); startBind(r.bind); paintIdentity(); paintBind();
+      $("confirmHint").textContent = "No problem — scan the new code to collect your stamp.";
+      armConfirmIdle();
+    } catch (e) { toast(e.status === 409 ? "This order is already paid, so it can't change." : e.message, true); }
+    finally { $("notYou").disabled = false; }
+  });
+  $("confirmDone").addEventListener("click", closeConfirm);
+  $("confirm").addEventListener("click", (e) => { if (e.target === $("confirm")) closeConfirm(); });
+  ["pointerdown", "keydown", "touchstart"].forEach((ev) => $("confirm").addEventListener(ev, armConfirmIdle, { passive: true }));
+
+  /* ---------- sheets ---------- */
+  let createMode = false;
+  function setMode(create) {
+    createMode = create;
+    $("nameField").classList.toggle("hidden", !create);
+    $("loginBtn").textContent = create ? "Create my account" : "Sign in";
+    $("modeToggle").textContent = create ? "I already have an account" : "Create an account";
+    $("passInput").autocomplete = create ? "new-password" : "current-password";
+  }
+  $("modeToggle").addEventListener("click", () => setMode(!createMode));
+
+  function openSheet() { setMode(false); $("sheet").classList.remove("hidden"); startPair(); }
+  function closeSheet() { stopPair(); $("sheet").classList.add("hidden"); $("emailInput").value = ""; $("passInput").value = ""; }
+  $("signInBtn").addEventListener("click", openSheet);
+  $("sheetClose").addEventListener("click", closeSheet);
+  $("sheet").addEventListener("click", (e) => { if (e.target === $("sheet")) closeSheet(); });
+
+  async function startPair() {
+    stopPair();
+    $("pairRetry").classList.add("hidden"); $("pairQr").innerHTML = ""; $("pairTimer").textContent = "Getting a code…";
+    let p;
+    try { p = await api("/api/kiosk/pair", { method: "POST", anon: true, body: { origin: location.origin } }); }
+    catch (e) { $("pairTimer").textContent = "Couldn't get a code."; $("pairRetry").classList.remove("hidden"); toast(e.message, true); return; }
+    const mine = (pair = { id: p.id, left: p.ttlSecs || 60, timer: 0, poll: 0, over: false });
+    $("pairQr").innerHTML = p.qrSvg;
+    const paint = () => { $("pairTimer").textContent = `Code valid for ${mine.left}s`; };
+    paint();
+    mine.timer = setInterval(() => { mine.left -= 1; if (mine.left <= 0) return end("Code expired."); paint(); }, 1000);
+    const end = (text) => {
+      if (mine.over) return; mine.over = true; clearInterval(mine.timer); clearInterval(mine.poll);
+      $("pairQr").innerHTML = ""; $("pairTimer").textContent = text; $("pairRetry").classList.remove("hidden");
+    };
+    mine.poll = setInterval(async () => {
+      try {
+        const s = await api(`/api/kiosk/pair/${encodeURIComponent(mine.id)}`, { anon: true });
+        if (mine.over) return;
+        if (s.status === "approved" && s.access_token) {
+          mine.over = true; clearInterval(mine.timer); clearInterval(mine.poll);
+          await signIn(s.access_token, s.name); closeSheet();
+        } else if (s.status === "denied") end("That wasn't you — no problem.");
+        else if (s.status === "expired" || s.status === "consumed") end("Code expired.");
+      } catch { /* transient; the countdown still ends the attempt */ }
+    }, 1000);
+  }
+  function stopPair() { if (pair) { pair.over = true; clearInterval(pair.timer); clearInterval(pair.poll); pair = null; } }
+  $("pairRetry").addEventListener("click", startPair);
+
+  $("loginBtn").addEventListener("click", async () => {
+    const email = $("emailInput").value.trim(), password = $("passInput").value;
+    if (!email || !password) return toast("Enter your email and password.", true);
+    const btn = $("loginBtn"); btn.disabled = true;
+    try {
+      if (createMode) {
+        const name = $("nameFieldInput").value.trim();
+        if (!name) { btn.disabled = false; return toast("Tell us your name.", true); }
+        await api("/api/register", { method: "POST", anon: true, body: { name, email, password } });
+      }
+      const t = await api("/api/login", { method: "POST", anon: true, body: { email, password } });
+      await signIn(t.access_token); closeSheet();
+    } catch (e) { toast(e.message, true); }
+    finally { btn.disabled = false; }
+  });
+  [$("emailInput"), $("passInput"), $("nameFieldInput")].forEach((i) => i.addEventListener("keydown", (e) => { if (e.key === "Enter") $("loginBtn").click(); }));
+
+  /* ---------- signed-in state ---------- */
+  async function signIn(token, name) {
+    S.token = token;
+    try { S.me = await api("/api/me"); } catch { S.token = null; return; }
+    if (!S.me.name && name) S.me.name = name;
+    $("signStrip").classList.add("hidden"); $("signOutBtn").classList.remove("hidden"); $("inboxBtn").classList.remove("hidden");
+    $("signedIn").classList.remove("hidden"); $("nameInput").classList.add("hidden");
+    $("greeting").textContent = `Hi ${first(S.me.name) || "there"} 👋`;
+    toast(`Welcome back, ${first(S.me.name) || "friend"}!`);
+    renderCart();
+    await refreshMember(); armIdle();
+  }
+
+  function signOut(silent) {
+    const t = S.token; S.token = null; S.me = null; S.card = null; S.offers = []; S.orders = []; S.usual = [];
+    if (t) fetch("/api/logout", { method: "POST", headers: { authorization: "Bearer " + t } }).catch(() => {});
+    clearTimeout(idleT); clearInterval(idleTick); $("idleNote").classList.add("hidden");
+    $("signStrip").classList.remove("hidden"); $("signOutBtn").classList.add("hidden"); $("inboxBtn").classList.add("hidden");
+    $("signedIn").classList.add("hidden"); $("offersWrap").classList.add("hidden"); $("usualWrap").classList.add("hidden"); $("nameInput").classList.remove("hidden");
+    $("inboxSheet").classList.add("hidden"); closeConfirm();
+    resetCart();
+    if (!silent) toast("Signed out. See you next time!");
+  }
+  $("signOutBtn").addEventListener("click", () => signOut(false));
+
+  async function refreshMember() {
+    const [card, offers, orders, inbox] = await Promise.all([
+      api("/api/me/card").catch(() => null), api("/api/me/offers").catch(() => ({ offers: [] })),
+      api("/api/me/orders").catch(() => ({ orders: [] })), api("/api/me/inbox").catch(() => ({ unread: 0 })),
+    ]);
+    if (!S.token) return;
+    S.card = card; S.offers = offers.offers || []; S.orders = orders.orders || [];
+    if (S.promo && !S.offers.some((o) => o.id === S.promo)) S.promo = null;
+    renderCard(); renderOffers(); renderUsual(); setUnread(inbox.unread || 0); renderCart();
+  }
+
+  function renderCard() {
+    if (!S.card) return;
+    const need = S.card.stampsRequired || 8, have = Math.min(S.card.card?.stamps || 0, need);
+    $("cardDots").innerHTML = Array.from({ length: need }, (_, i) => `<span class="dot ${i < have ? "on" : ""}">${i < have ? "☕" : ""}</span>`).join("");
+    const left = S.card.stampsRemaining ?? Math.max(0, need - have);
+    $("cardText").textContent = left > 0 ? `${left} more ${left === 1 ? "coffee" : "coffees"} until a free one` : "Your next coffee is on us!";
+    const free = freeVouchers();
+    const vn = $("voucherNote");
+    vn.classList.toggle("hidden", !free.length);
+    if (free.length) vn.textContent = `🎁 You have a free coffee${free.length > 1 ? ` (×${free.length})` : ""}. Tap “Use my free coffee” when you order.`;
+  }
+
+  function renderOffers() {
+    $("offersWrap").classList.toggle("hidden", !S.offers.length);
+    $("offers").innerHTML = S.offers.map((o) =>
+      `<button class="offer" data-promo="${esc(o.id)}" aria-pressed="${o.id === S.promo}" aria-label="${esc(o.title)}, use ${o.percentOff} percent off">Use −${o.percentOff}%<small> ${esc(o.title)}</small></button>`).join("");
+  }
+
+  // a past order as items, from the new shape or the old single-drink one
+  const itemsOf = (o) => (o.items?.length ? o.items : o.drink ? [{ drink: o.drink, size: o.size, mods: o.mods || [], qty: 1 }] : [])
+    .filter((i) => drinkOf(i.drink)).map((i) => ({ drink: i.drink, size: sizeOf(i.size) ? i.size : S.menu.sizes[0]?.name, mods: (i.mods || []).filter((m) => modOf(m)), qty: Math.max(1, i.qty || 1) }));
+
+  function renderUsual() {
+    const seen = new Set(), picks = [];
+    for (const o of S.orders) {
+      const items = itemsOf(o); if (!items.length) continue;
+      const key = items.map((i) => keyOf(i) + "x" + i.qty).sort().join("/");
+      if (seen.has(key)) continue; seen.add(key); picks.push({ items });
+      if (picks.length === 4) break;
+    }
+    S.usual = picks;
+    $("usualWrap").classList.toggle("hidden", !picks.length);
+    $("usualRow").innerHTML = picks.map((p, i) => {
+      const f = p.items[0], total = p.items.reduce((a, it) => a + unitPrice(it) * it.qty, 0);
+      const title = p.items.map((it) => `${it.qty > 1 ? it.qty + "× " : ""}${esc(it.drink)}`).join(" · ");
+      const sub = p.items.map((it) => [it.size, ...it.mods].map(esc).join(" · ")).join("  |  ");
+      return `<button class="usual" data-i="${i}" data-drink="${esc(f.drink)}" data-size="${esc(f.size)}"><span>${title}<small>${sub}</small></span><i>${eur(total)}</i></button>`;
+    }).join("");
+  }
+
+  /* ---------- inbox ---------- */
+  function setUnread(n) { const b = $("inboxBadge"); b.textContent = n; b.classList.toggle("hidden", !n); }
+  $("inboxBtn").addEventListener("click", async () => {
+    $("inboxSheet").classList.remove("hidden"); $("inboxList").innerHTML = `<p class="sub">Loading…</p>`;
+    try {
+      const d = await api("/api/me/inbox");
+      const msgs = d.messages || [];
+      $("inboxList").innerHTML = msgs.length ? msgs.map((m) => {
+        const when = m.at ? new Date(m.at * 1000).toLocaleDateString(undefined, { day: "numeric", month: "short" }) : "";
+        return `<div class="msg ${m.read ? "" : "unread"}"><b>${esc(m.title || "From the shop")}</b><span>${esc(m.body || m.text || m.message || "")}</span>${when ? `<time>${esc(when)}</time>` : ""}</div>`;
+      }).join("") : `<p class="sub">Nothing yet. Offers will show up here.</p>`;
+      if (d.unread) { await api("/api/me/inbox/read", { method: "POST" }); setUnread(0); }
+    } catch (e) { $("inboxList").innerHTML = ""; toast(e.message, true); }
+  });
+  $("inboxClose").addEventListener("click", () => $("inboxSheet").classList.add("hidden"));
+  $("inboxSheet").addEventListener("click", (e) => { if (e.target === $("inboxSheet")) $("inboxSheet").classList.add("hidden"); });
+
+  /* ---------- idle sign-out ---------- */
+  function armIdle() {
+    clearTimeout(idleT); clearInterval(idleTick); $("idleNote").classList.add("hidden");
+    if (!S.token) return;
+    idleLeft = IDLE_SECS;
+    idleTick = setInterval(() => {
+      if (!$("confirm").classList.contains("hidden")) { idleLeft = IDLE_SECS; $("idleNote").classList.add("hidden"); return; } // the order's screen is up
+      idleLeft -= 1;
+      if (idleLeft <= 0) { signOut(false); toast("Signed out to keep your account safe."); }
+      else if (idleLeft <= WARN_SECS) { $("idleNote").textContent = `Signing out in ${idleLeft}s — tap to stay`; $("idleNote").classList.remove("hidden"); }
+    }, 1000);
+  }
+  ["pointerdown", "keydown", "touchstart"].forEach((ev) => document.addEventListener(ev, () => { if (S.token) armIdle(); }, { passive: true }));
+
+  /* ---------- boot ---------- */
+  async function boot() {
+    try {
+      S.menu = await api("/api/menu", { anon: true });
+      renderMenu();
+    } catch (e) {
+      $("menu").innerHTML = `<p class="sub" style="color:var(--muted)">The menu isn't loading. <button class="small-btn" id="menuRetry">Try again</button></p>`;
+      $("menuRetry").addEventListener("click", boot); toast(e.message, true);
+    }
+    api("/api/config", { anon: true }).then((c) => { if (c.shopName) { $("shopName").textContent = c.shopName; document.title = c.shopName + " — Order"; } }).catch(() => {});
+  }
+  boot();
+})();
+</script>
+</body>
+</html>
