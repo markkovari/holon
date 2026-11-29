@@ -1,12 +1,88 @@
-// coffee:stamp — event-driven coffee shop QR loyalty stamp card, order queue, and analytics domain.
+// coffee:stamp — a coffee shop as one component with three surfaces for three roles.
 //
-// Customers place drink orders and scan single-use QR stamp tokens; baristas work
-// the live order queue and counter; every state change publishes to `event:bus`
-// and is projected into `analytics:telemetry` for funnels and drink breakdowns.
+//   customer  GET /          the shop kiosk: big buttons, order in two taps, no account needed.
+//                            Signing in (email+password, or the shop QR → "it was me" on a phone)
+//                            adds history, "order again", stamps, offers and an inbox.
+//   barista   GET /barista   the live order queue, the counter (stamp QRs, free-coffee redeem).
+//   owner     GET /owner     analytics, promos (sent to members' inbox + email), customers, staff.
+//
+// Roles are auth:identity roles in tenant "coffee": `customer`, `barista`, `owner`. A barista
+// can do everything a barista screen does; an owner can do that and everything else. Every
+// state change is published to `event:bus` and projected into `analytics:telemetry`.
+//
+// Routes (JSON unless noted; "Bearer" = `Authorization: Bearer <access_token>`):
+//
+//   pages     GET /  /barista  /owner  /m/{pairId}  (html)      GET /health
+//
+//   auth      POST /api/register {name,email,password}          → 201 {subject, card}      role customer
+//             POST /api/login {email,password}                  → {access_token, refresh_token,
+//                                                                  expires_in, session_id, role}
+//             POST /api/logout                      (Bearer)    → {ok}
+//             GET  /api/me                          (Bearer)    → {subject, roles, role, name, email, card?}
+//             POST /api/staff/bootstrap {name,email,password}   → 201, only while no owner exists (409 after)
+//             POST /api/staff {name,email,password,role}        (owner) role barista|owner → 201
+//             GET  /api/staff                                   (owner) → {staff:[{subject,name,email,role}]}
+//
+//   kiosk QR  POST /api/kiosk/pair                              → 201 {id, expiresAt, ttlSecs, phoneUrl, qrSvg}
+//             GET  /api/kiosk/pair/{id}                         → {status: pending|approved|denied|expired|consumed,
+//                                                                  name?, access_token?, refresh_token?}
+//                                                                 tokens are returned exactly once (→ consumed)
+//             POST /api/kiosk/pair/{id}/approve {approve}       (Bearer customer) → {ok}   "it was me"
+//
+//   ordering  GET  /api/menu                                    → {drinks:[{name,priceCents}],
+//                                                                  sizes:[{name,extraCents}], mods:[{name,extraCents}]}
+//             POST /api/orders {drink,size,mods[],name?,promoId?} (Bearer optional) → 201 {order}
+//                                                                 anonymous: no stamps/offers; staff Bearer = walk-in
+//             GET  /api/orders/{id}/status                      → {orderNumber, drink, status}   public, for the kiosk
+//
+//   handshake Stamps and discounts are never applied on the customer's say-so. An order carries a
+//             `claimStatus`: none → requested → confirmed | rejected. A signed-in customer ordering
+//             at the kiosk *requests* the claim; an anonymous order can be claimed later while it is
+//             not picked up. At handover the barista sees WHO is claiming and either confirms ("it is
+//             them": stamps are credited, the promo is used up) or rejects (full price, no stamps, the
+//             promo stays usable). A ready order with a requested claim cannot be advanced to picked up
+//             until the barista decides (409 claim_pending).
+//             POST /api/me/orders/{orderNumber}/claim          (Bearer customer) → {order}   status → requested
+//             POST /api/orders/{id}/confirm {confirm: bool}    (staff) → {order, card?, vouchersEarned}
+//             Order JSON adds: claimStatus, claimantName (name of the claiming member, or null),
+//             chargeCents (priceCents - discountCents while claim is not rejected; priceCents after a reject).
+//
+//   customer  GET  /api/me/orders                  (Bearer)    → {orders}   newest first, last 20
+//             GET  /api/me/card                    (Bearer)    → {card, stampsRequired, stampsRemaining, vouchers}
+//             POST /api/me/claim {code}            (Bearer)    → {card, stampsAdded, vouchersEarned}
+//             GET  /api/me/offers                  (Bearer)    → {offers:[promo]}   sent, running, not yet used
+//             GET  /api/me/inbox                   (Bearer)    → {messages, unread}
+//             POST /api/me/inbox/read              (Bearer)    → {ok}
+//
+//   barista   GET  /api/orders                     (staff)     → {orders, counts, avgPrepSecs, stateTimings}
+//             POST /api/orders/{id}/advance                    (staff)
+//             POST /api/barista/stamp-qr {drink,stamps}        (staff)
+//             POST /api/barista/redeem {code}                  (staff)
+//             GET  /api/stats                      (staff)
+//
+//   owner     GET  /api/analytics  /api/events    (owner)
+//             GET  /api/customers                 (owner)    → {customers:[{name,email,orders,spendCents,stamps}]}
+//             POST /api/promos {title,percentOff,validDays}    (owner) → 201 {promo}     a draft
+//             GET  /api/promos                                 (owner) → {promos}
+//             POST /api/promos/{id}/send                       (owner) → {recipients, inboxed, emailed, emailFailed}
+//             POST /api/promos/{id}/end                        (owner) → {promo}
+//
+//   system    POST /api/tick                                   drives the analytics consumer
 package coffee:stamp@0.1.0;
 
 world coffee-stamp-domain {
     export wasi:http/handler@0.3.0;
+
+    // accounts, sessions, roles: email+password sign-in, and the kiosk QR minting a session
+    // for the approving account without a password.
+    import auth:identity/accounts@0.1.0;
+    import auth:identity/authorizer@0.1.0;
+    import auth:identity/session@0.1.0;
+    import auth:identity/rbac@0.1.0;
+    import auth:identity/types@0.1.0;
+
+    // promo emails. Best effort: a shop with no mail gateway still gets the inbox.
+    import mail:send/sender@0.1.0;
 
     import records:store/store@0.1.0;
     import id:generate/generator@0.1.0;

@@ -19,6 +19,9 @@ pub struct StampCard {
     pub free_coffees_earned: u32,
     pub free_coffees_redeemed: u32,
     pub created_at: i64,
+    /// The auth account that owns this card; `None` for a card opened without a login.
+    #[serde(default)]
+    pub subject: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -97,6 +100,24 @@ pub struct CoffeeOrder {
     pub brewing_at: Option<i64>,
     pub ready_at: Option<i64>,
     pub picked_up_at: Option<i64>,
+    #[serde(default)]
+    pub mods: Vec<String>,
+    #[serde(default)]
+    pub price_cents: u32,
+    #[serde(default)]
+    pub discount_cents: u32,
+    #[serde(default)]
+    pub promo_id: Option<String>,
+    /// `none`, `requested`, `confirmed` or `rejected`: who may collect stamps and the discount for
+    /// this order is decided by the barista at handover, never by the customer alone.
+    #[serde(default = "no_claim")]
+    pub claim_status: String,
+    #[serde(default)]
+    pub claimant_name: Option<String>,
+}
+
+fn no_claim() -> String {
+    "none".to_string()
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
@@ -137,20 +158,23 @@ pub fn apply_claim(
     if now_secs > token.expires_at {
         return Err(ClaimError::Expired);
     }
-    let goal = stamps_required.max(1);
-    let added = token.stamps.max(1);
     token.claimed_by = Some(card.id.clone());
     token.claimed_at = Some(now_secs);
+    let vouchers_earned = credit_stamps(card, token.stamps, stamps_required);
+    Ok(ClaimOutcome { new_stamps: card.stamps, vouchers_earned })
+}
 
+/// Adds stamps to a card and returns how many free-coffee vouchers that unlocked; the remainder
+/// rolls over, so a multi-stamp drop can unlock more than one.
+pub fn credit_stamps(card: &mut StampCard, stamps: u32, stamps_required: u32) -> u32 {
+    let goal = stamps_required.max(1);
+    let added = stamps.max(1);
     let total = card.stamps.saturating_add(added);
     let vouchers_earned = total / goal;
-    let remainder = total % goal;
-
-    card.stamps = remainder;
+    card.stamps = total % goal;
     card.total_stamps_earned = card.total_stamps_earned.saturating_add(added);
     card.free_coffees_earned = card.free_coffees_earned.saturating_add(vouchers_earned);
-
-    Ok(ClaimOutcome { new_stamps: remainder, vouchers_earned })
+    vouchers_earned
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -176,7 +200,12 @@ pub fn apply_redeem(
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum OrderError {
-    InvalidTransition { from: OrderStatus, to: OrderStatus },
+    InvalidTransition {
+        from: OrderStatus,
+        to: OrderStatus,
+    },
+    /// A member is claiming this order and the barista has not decided yet.
+    ClaimPending,
 }
 
 /// Advances an order along `queued -> brewing -> ready -> picked_up`.
@@ -195,6 +224,9 @@ pub fn advance_order(
     };
     if order.status.next() != Some(next) {
         return Err(OrderError::InvalidTransition { from: order.status, to: next });
+    }
+    if next == OrderStatus::PickedUp && order.claim_status == "requested" {
+        return Err(OrderError::ClaimPending);
     }
     order.status = next;
     match next {
@@ -247,6 +279,163 @@ pub fn state_timing_stats(orders: &[CoffeeOrder]) -> StateTimingStats {
     }
 }
 
+/// What the customer pays: the discount stands unless the barista rejected the claim.
+pub fn charge_cents(order: &CoffeeOrder) -> u32 {
+    if order.claim_status == "rejected" {
+        order.price_cents
+    } else {
+        order.price_cents.saturating_sub(order.discount_cents)
+    }
+}
+
+/// A member asks for stamps and the discount on this order. Only an order nobody has claimed and
+/// that is not yet handed over can be claimed.
+pub fn request_claim(
+    order: &mut CoffeeOrder,
+    card_id: &str,
+    name: &str,
+) -> Result<(), &'static str> {
+    if order.status == OrderStatus::PickedUp || order.is_free_reward {
+        return Err("order_not_claimable");
+    }
+    match (order.claim_status.as_str(), order.card_id.as_deref()) {
+        ("none", None) => {}
+        ("requested", Some(c)) if c == card_id => return Ok(()),
+        _ => return Err("order_already_claimed"),
+    }
+    order.claim_status = "requested".into();
+    order.card_id = Some(card_id.to_string());
+    order.claimant_name = Some(name.to_string());
+    Ok(())
+}
+
+/// The barista's decision at handover.
+pub fn decide_claim(order: &mut CoffeeOrder, confirm: bool) -> Result<(), &'static str> {
+    if order.claim_status != "requested" {
+        return Err("no_claim_to_decide");
+    }
+    order.claim_status = if confirm { "confirmed" } else { "rejected" }.into();
+    Ok(())
+}
+
+pub const DRINKS: &[(&str, u32)] = &[
+    ("Oat Flat White", 420),
+    ("Double Espresso", 300),
+    ("Iced Caramel Latte", 480),
+    ("Pour-Over Single Origin", 450),
+    ("Ceremonial Matcha", 520),
+];
+pub const SIZES: &[(&str, u32)] = &[("Regular", 0), ("Large", 60)];
+pub const MODS: &[(&str, u32)] = &[("Extra shot", 50), ("Oat milk", 40), ("Decaf", 0)];
+
+/// Price of one drink in cents. Unknown drinks, sizes and mods are refused rather than priced at
+/// zero, so a typo in a client cannot give coffee away.
+pub fn quote(drink: &str, size: &str, mods: &[String]) -> Result<u32, String> {
+    let base = DRINKS
+        .iter()
+        .find(|(n, _)| *n == drink)
+        .ok_or_else(|| format!("unknown drink: {drink}"))?
+        .1;
+    let extra =
+        SIZES.iter().find(|(n, _)| *n == size).ok_or_else(|| format!("unknown size: {size}"))?.1;
+    let mut total = base + extra;
+    for m in mods {
+        total += MODS.iter().find(|(n, _)| n == m).ok_or_else(|| format!("unknown option: {m}"))?.1;
+    }
+    Ok(total)
+}
+
+/// Whole cents off, rounded down so a discount never exceeds what the percentage says.
+pub fn discount_cents(price: u32, percent_off: u32) -> u32 {
+    (u64::from(price) * u64::from(percent_off.min(100)) / 100) as u32
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Promo {
+    pub id: String,
+    pub title: String,
+    pub percent_off: u32,
+    pub created_at: i64,
+    pub expires_at: i64,
+    /// Set when the owner sends it; until then it is a draft and no customer can see or use it.
+    #[serde(default)]
+    pub sent_at: Option<i64>,
+    #[serde(default)]
+    pub ended: bool,
+    #[serde(default)]
+    pub recipients: u32,
+    /// Card ids that have used it: one use per customer.
+    #[serde(default)]
+    pub used_by: Vec<String>,
+}
+
+pub fn promo_state(p: &Promo, now: i64) -> &'static str {
+    if p.ended {
+        "ended"
+    } else if now > p.expires_at {
+        "expired"
+    } else if p.sent_at.is_some() {
+        "sent"
+    } else {
+        "draft"
+    }
+}
+
+pub fn promo_usable(p: &Promo, now: i64, card_id: &str) -> bool {
+    promo_state(p, now) == "sent" && !p.used_by.iter().any(|c| c == card_id)
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct InboxMessage {
+    pub id: String,
+    pub card_id: String,
+    #[serde(default)]
+    pub promo_id: Option<String>,
+    pub title: String,
+    pub body: String,
+    pub at: i64,
+    #[serde(default)]
+    pub read: bool,
+}
+
+pub const PAIR_TTL_SECS: i64 = 60;
+
+/// A kiosk waiting for a phone to say "it was me".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct Pairing {
+    pub id: String,
+    pub created_at: i64,
+    pub expires_at: i64,
+    /// `pending`, `approved`, `denied` or `consumed`; `expired` is derived from the clock.
+    pub status: String,
+    #[serde(default)]
+    pub subject: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+}
+
+pub fn pairing_status(p: &Pairing, now: i64) -> &str {
+    if p.status == "pending" && now > p.expires_at {
+        "expired"
+    } else {
+        &p.status
+    }
+}
+
+/// The one role a principal acts as: owner beats barista beats customer.
+pub fn top_role(roles: &[String]) -> &'static str {
+    if roles.iter().any(|r| r == "owner") {
+        "owner"
+    } else if roles.iter().any(|r| r == "barista") {
+        "barista"
+    } else {
+        "customer"
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -261,6 +450,7 @@ mod tests {
             free_coffees_earned: 0,
             free_coffees_redeemed: 0,
             created_at: 1000,
+            subject: None,
         }
     }
 
@@ -297,6 +487,12 @@ mod tests {
             brewing_at: None,
             ready_at: None,
             picked_up_at: None,
+            mods: vec![],
+            price_cents: 420,
+            discount_cents: 0,
+            promo_id: None,
+            claim_status: "none".into(),
+            claimant_name: None,
         }
     }
 
@@ -379,5 +575,94 @@ mod tests {
         assert_eq!(stats.avg_ready_secs, 30);
         assert_eq!(stats.avg_prep_secs, 60);
         assert_eq!(stats.avg_total_secs, 90);
+    }
+
+    #[test]
+    fn quote_prices_size_and_mods_and_refuses_unknowns() {
+        assert_eq!(quote("Oat Flat White", "Regular", &[]), Ok(420));
+        assert_eq!(
+            quote("Oat Flat White", "Large", &["Extra shot".into(), "Oat milk".into()]),
+            Ok(420 + 60 + 50 + 40)
+        );
+        assert!(quote("Free Coffee", "Regular", &[]).is_err());
+        assert!(quote("Double Espresso", "Huge", &[]).is_err());
+        assert!(quote("Double Espresso", "Regular", &["Gold leaf".into()]).is_err());
+    }
+
+    #[test]
+    fn discount_rounds_down_and_caps_at_the_price() {
+        assert_eq!(discount_cents(420, 20), 84);
+        assert_eq!(discount_cents(333, 10), 33);
+        assert_eq!(discount_cents(420, 250), 420);
+    }
+
+    fn promo(sent: Option<i64>) -> Promo {
+        Promo {
+            id: "p".into(),
+            title: "T".into(),
+            percent_off: 20,
+            created_at: 0,
+            expires_at: 1000,
+            sent_at: sent,
+            ended: false,
+            recipients: 0,
+            used_by: vec![],
+        }
+    }
+
+    #[test]
+    fn a_promo_is_usable_once_per_card_and_only_while_sent_and_running() {
+        let mut p = promo(None);
+        assert_eq!(promo_state(&p, 10), "draft");
+        assert!(!promo_usable(&p, 10, "c1"));
+        p.sent_at = Some(5);
+        assert!(promo_usable(&p, 10, "c1"));
+        p.used_by.push("c1".into());
+        assert!(!promo_usable(&p, 10, "c1"));
+        assert!(promo_usable(&p, 10, "c2"));
+        assert_eq!(promo_state(&p, 1001), "expired");
+        p.ended = true;
+        assert_eq!(promo_state(&p, 10), "ended");
+    }
+
+    #[test]
+    fn a_pending_pairing_expires_but_an_approved_one_does_not() {
+        let mut p = Pairing {
+            id: "x".into(),
+            created_at: 0,
+            expires_at: 60,
+            status: "pending".into(),
+            subject: None,
+            name: None,
+        };
+        assert_eq!(pairing_status(&p, 59), "pending");
+        assert_eq!(pairing_status(&p, 61), "expired");
+        p.status = "approved".into();
+        assert_eq!(pairing_status(&p, 61), "approved");
+    }
+
+    #[test]
+    fn the_highest_role_wins() {
+        assert_eq!(top_role(&["customer".into(), "owner".into()]), "owner");
+        assert_eq!(top_role(&["barista".into()]), "barista");
+        assert_eq!(top_role(&[]), "customer");
+    }
+
+    #[test]
+    fn a_claim_must_be_confirmed_before_handover_and_a_reject_costs_the_discount() {
+        let mut o = sample_order();
+        o.card_id = None;
+        o.discount_cents = 84;
+        assert_eq!(charge_cents(&o), 336);
+        request_claim(&mut o, "c1", "Maya").unwrap();
+        assert_eq!(request_claim(&mut o, "c2", "Eve"), Err("order_already_claimed"));
+        assert!(request_claim(&mut o, "c1", "Maya").is_ok(), "asking twice is harmless");
+        o.status = OrderStatus::Ready;
+        assert_eq!(advance_order(&mut o, None, "b", 5), Err(OrderError::ClaimPending));
+        decide_claim(&mut o, false).unwrap();
+        assert_eq!(charge_cents(&o), 420);
+        assert_eq!(decide_claim(&mut o, true), Err("no_claim_to_decide"));
+        assert_eq!(advance_order(&mut o, None, "b", 5), Ok(OrderStatus::PickedUp));
+        assert_eq!(request_claim(&mut o, "c1", "Maya"), Err("order_not_claimable"));
     }
 }
