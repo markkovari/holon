@@ -1,7 +1,7 @@
-// Promo cut, three roles: the owner reads the busy hours and launches a promo, a customer signs in at the
+// Promo cut, three roles: the owner reads the busy hours, launches a promo and adds a seasonal coffee, a customer signs in at the
 // kiosk with their phone and orders, the barista just sees who it is for and what to charge, and a guest
 // shows what happens when someone scans their order's QR from behind.
-// About 80 s, 1920x1080, 60 fps. Four real surfaces (kiosk, the customer's phone, barista, owner) share one
+// About 110 s, 1920x1080, 60 fps. Four real surfaces (kiosk, the customer's phone, barista, owner) share one
 // stage; a scripted camera shows only the one where the action is, with bezier-eased zooms and pans,
 // a visible cursor, high-contrast subtitles and a role label that changes colour with the role.
 //
@@ -274,11 +274,37 @@ try {
   await F[at.owner].locator(".promoResult").first().waitFor();
   await sleep(1500);
 
+  // 2b — OWNER adds a seasonal coffee, and the kiosk offers it at once --------------------------------
+  mark("owner menu");
+  await say("owner", `Make the menu yours: add a <b>seasonal</b> coffee`);
+  await F[at.owner].locator("html").evaluate(() => scrollTo(0, 0));
+  await camAt(at.owner, 960, 330, 1.0, 900);
+  await click(at.owner, F[at.owner].locator("#tabMenu"), 700);
+  await camAt(at.owner, 960, 420, 1.0, 900);
+  await type(at.owner, F[at.owner].locator("#menuName"), "Maple Latte", 70);
+  await type(at.owner, F[at.owner].locator("#menuDesc"), "Tastes like a Canadian autumn", 40);
+  await type(at.owner, F[at.owner].locator("#menuPrice"), "5.40", 90);
+  await type(at.owner, F[at.owner].locator("#menuCategory"), "Seasonal", 60);
+  await click(at.owner, F[at.owner].locator("#menuSeasonal"), 600);
+  await say("owner", `Start and end dates: it <b>comes and goes</b> by itself`);
+  await sleep(1400);
+  await click(at.owner, F[at.owner].locator("#menuSave"), 700);
+  await F[at.owner].locator('.menuItem[data-state="in-season"]', { hasText: "Maple Latte" }).waitFor();
+  await camSel(at.owner, '.menuItem:has-text("Maple Latte")', 1000, { s: 1.0 });
+  await sleep(1600);
+
+  mark("kiosk menu");
+  await role("customer");
+  await say("customer", `It's on the kiosk <b>right away</b>, with a 🍂 badge`);
+  await page.evaluate((i) => { const f = document.getElementById("p" + i); f.src = f.src; }, at.kiosk);
+  await F[at.kiosk].locator('#menu .drink[data-drink="Maple Latte"]').waitFor({ timeout: 15000 });
+  await camAt(at.kiosk, 960, 540, 1.0, 1100, "inout", true);
+  await sleep(2600);
+
   // 3 — CUSTOMER signs in at the kiosk with their phone -----------------------------------------
   mark("kiosk sign-in");
   await role("customer");
   await say("customer", `Sign in with your phone: scan, tap <b>“It was me”</b>`);
-  await camAt(at.kiosk, 960, 540, 1.0, 1100, "inout", true);
   await sleep(600);
   await click(at.kiosk, F[at.kiosk].locator("#signInBtn"), 800);
   await F[at.kiosk].locator("#pairQr svg, #pairQr img").first().waitFor();
