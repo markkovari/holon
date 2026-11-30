@@ -95,3 +95,5 @@ The routes are listed in the header of
 - `e2e/tests/coffee-stamp-screens.spec.js`: the kiosk, phone, barista and owner screens in a real browser.
   Both run against a fresh `cargo xtask host coffee-stamp`.
 - `tools/screencast/coffee-roles.mjs` records a 1080p, 60 fps video of the three roles (`coffee-roles.sh` encodes it).
+- `tools/screencast/coffee-promo.mjs` records the short cut (about a minute: promo, sign-in, order, barista, stamp; `coffee-promo.sh` encodes it).
+  [`docs/media/coffee-promo.mp4`](../media/coffee-promo.mp4) is that cut.
