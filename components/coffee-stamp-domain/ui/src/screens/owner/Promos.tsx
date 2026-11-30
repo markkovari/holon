@@ -80,7 +80,7 @@ export default function Promos({ req }: { req: Req }) {
           </Field>
           <Field label="Discount" htmlFor="promoPercent" className="min-w-72 flex-2">
             <div className="pct-ctl flex items-center gap-2.5">
-              <Button id="pctMinus" variant="secondary" size="icon-lg" className="rounded-xl shadow-sm" aria-label="Less" onClick={() => step(percent - 5)}>
+              <Button id="pctMinus" variant="neutral" size="icon-lg" className="rounded-xl shadow-sm" aria-label="Less" onClick={() => step(percent - 5)}>
                 <Minus />
               </Button>
               <input
@@ -93,7 +93,7 @@ export default function Promos({ req }: { req: Req }) {
                 onChange={(e) => step(Number(e.target.value))}
                 className="h-2 min-w-40 flex-1 accent-primary"
               />
-              <Button id="pctPlus" variant="secondary" size="icon-lg" className="rounded-xl shadow-sm" aria-label="More" onClick={() => step(percent + 5)}>
+              <Button id="pctPlus" variant="neutral" size="icon-lg" className="rounded-xl shadow-sm" aria-label="More" onClick={() => step(percent + 5)}>
                 <Plus />
               </Button>
               <output id="promoPercentOut" htmlFor="promoPercent" className="min-w-16 text-center text-3xl font-black text-primary">
@@ -139,7 +139,7 @@ export default function Promos({ req }: { req: Req }) {
                       <Button className="sendPromo rounded-xl shadow-md" onClick={() => send(p.id)}>
                         {state === "sent" ? "Send again" : "Send to members"}
                       </Button>
-                      <Button variant="outline" className="endPromo rounded-xl border-destructive/50 text-destructive hover:bg-destructive/10" onClick={() => end(p.id)}>
+                      <Button variant="neutral" className="endPromo rounded-xl border-destructive/50 text-destructive hover:bg-destructive/10" onClick={() => end(p.id)}>
                         End
                       </Button>
                     </div>

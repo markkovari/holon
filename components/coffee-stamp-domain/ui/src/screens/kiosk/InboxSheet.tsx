@@ -57,7 +57,7 @@ export default function InboxSheet({
       >
         <Button
           id="inboxClose"
-          variant="secondary"
+          variant="neutral"
           aria-label="Close"
           onClick={onClose}
           className="absolute top-5 right-5 size-14 rounded-full shadow-sm"

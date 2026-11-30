@@ -145,7 +145,7 @@ export function StaffGate({
     <section id="gate" className="mx-auto flex min-h-screen max-w-md items-center px-4">
       <Card className="w-full elev-3">
         <CardHeader className="items-center text-center">
-          <div className="mb-1 grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-md">
+          <div className="mx-auto mb-1 grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-md">
             <Coffee className="size-7" />
           </div>
           <CardTitle className="text-xl">{title}</CardTitle>
@@ -178,7 +178,7 @@ export function StaffGate({
             </Button>
           )}
           {staff.staffOnly && (
-            <Button id="gateSignOut" variant="secondary" size="lg" className="h-11 rounded-xl" onClick={staff.signOut}>
+            <Button id="gateSignOut" variant="neutral" size="lg" className="h-11 rounded-xl" onClick={staff.signOut}>
               Sign out
             </Button>
           )}

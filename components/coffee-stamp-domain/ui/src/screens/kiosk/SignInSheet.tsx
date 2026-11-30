@@ -117,7 +117,7 @@ export default function SignInSheet({
       >
         <Button
           id="sheetClose"
-          variant="secondary"
+          variant="neutral"
           size="icon-lg"
           aria-label="Close"
           onClick={onClose}
@@ -199,7 +199,7 @@ export default function SignInSheet({
             </Button>
             <Button
               id="modeToggle"
-              variant="outline"
+              variant="neutral"
               onClick={() => setCreate((c) => !c)}
               className="h-16 w-full rounded-2xl text-xl font-bold shadow-xs"
             >

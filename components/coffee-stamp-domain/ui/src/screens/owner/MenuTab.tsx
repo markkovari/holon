@@ -244,7 +244,8 @@ export default function MenuTab({ req }: { req: Req }) {
 
           <label htmlFor="menuSeasonal" className="check flex cursor-pointer items-center gap-3 rounded-2xl border bg-secondary/50 px-3.5 py-3 font-bold shadow-sm select-none">
             <Checkbox
-              id="menuSeasonal"
+              nativeButton
+              render={<button id="menuSeasonal" type="button" />}
               checked={form.seasonal}
               onCheckedChange={(v) => {
                 const on = v === true
@@ -296,7 +297,7 @@ export default function MenuTab({ req }: { req: Req }) {
               {editId ? "Save changes" : "Add to menu"}
             </Button>
             {editId && (
-              <Button id="menuCancel" variant="secondary" size="lg" className="h-11 rounded-xl" onClick={reset}>
+              <Button id="menuCancel" variant="neutral" size="lg" className="h-11 rounded-xl" onClick={reset}>
                 Cancel
               </Button>
             )}
@@ -354,13 +355,13 @@ export default function MenuTab({ req }: { req: Req }) {
                       </div>
                       <div className="mi-price text-2xl font-black text-primary tabular-nums">€{money(it.priceCents)}</div>
                       <div className="mi-actions col-span-full flex flex-wrap gap-2 xl:col-span-1 xl:justify-end">
-                        <Button variant="secondary" size="sm" className="menuEdit rounded-lg" onClick={() => edit(it.id)}>
+                        <Button variant="neutral" size="sm" className="menuEdit rounded-lg" onClick={() => edit(it.id)}>
                           Edit
                         </Button>
-                        <Button variant="secondary" size="sm" className="menuHide rounded-lg" onClick={() => toggle(it.id)}>
+                        <Button variant="neutral" size="sm" className="menuHide rounded-lg" onClick={() => toggle(it.id)}>
                           {it.active === false || it.state === "hidden" ? "Show" : "Hide"}
                         </Button>
-                        <Button variant="outline" size="sm" className="menuDelete rounded-lg border-destructive/50 text-destructive hover:bg-destructive/10" onClick={() => remove(it.id)}>
+                        <Button variant="neutral" size="sm" className="menuDelete rounded-lg border-destructive/50 text-destructive hover:bg-destructive/10" onClick={() => remove(it.id)}>
                           Delete
                         </Button>
                       </div>
