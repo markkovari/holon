@@ -4,6 +4,7 @@ import { X } from "lucide-react"
 import { Button } from "@/components/ui/button"
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog"
 import { Input } from "@/components/ui/input"
+import { QrImage } from "./QrImage"
 import type { KioskCall } from "./shared"
 
 const fieldCls = "h-16 rounded-2xl bg-background px-5 text-xl shadow-xs md:text-xl"
@@ -136,9 +137,10 @@ export default function SignInSheet({
               <div
                 id="pairQr"
                 aria-label="Shop sign-in QR code"
-                className="mx-auto min-h-8 max-w-[420px] [&_svg]:mx-auto [&_svg]:block [&_svg]:h-auto [&_svg]:w-full"
-                dangerouslySetInnerHTML={{ __html: qr }}
-              />
+                className="mx-auto min-h-8 max-w-[420px]"
+              >
+                <QrImage svg={qr} alt="" className="mx-auto block h-auto w-full" />
+              </div>
               <div id="pairTimer" className="mt-3 text-xl font-bold text-neutral-600">
                 {timer}
               </div>

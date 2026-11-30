@@ -5,6 +5,7 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { eur } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { first } from "./cart"
+import { QrImage } from "./QrImage"
 import { IdentityBanner, type KioskCall } from "./shared"
 import type { Bind, Order } from "./types"
 
@@ -265,9 +266,9 @@ export default function ConfirmScreen({
                   <div
                     id="bindQr"
                     aria-label="Scan to collect a stamp for this order"
-                    className="[&_svg]:block [&_svg]:h-auto [&_svg]:w-full"
-                    dangerouslySetInnerHTML={{ __html: bind?.qrSvg || "" }}
-                  />
+                  >
+                    <QrImage svg={bind?.qrSvg || ""} alt="" className="block h-auto w-full" />
+                  </div>
                   <div id="bindTimer" className="mt-2 text-xl font-bold text-neutral-600">
                     Code valid for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
                   </div>
