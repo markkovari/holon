@@ -172,10 +172,7 @@ export default function ConfirmScreen({
       <DialogContent
         id="confirm"
         showCloseButton={false}
-        onOpenAutoFocus={(e) => {
-          e.preventDefault()
-          doneRef.current?.focus()
-        }}
+        initialFocus={doneRef}
         onPointerDown={armIdle}
         onKeyDown={armIdle}
         onTouchStart={armIdle}
@@ -190,15 +187,11 @@ export default function ConfirmScreen({
           )}
         >
           <div>
-            <DialogTitle asChild>
-              <p id="confirmNumber" className="m-0 text-6xl leading-none font-black tracking-tight text-primary lg:text-8xl">
-                Order #{order.orderNumber}
-              </p>
+            <DialogTitle render={<p id="confirmNumber" className="m-0 text-6xl leading-none font-black tracking-tight text-primary lg:text-8xl" />}>
+              Order #{order.orderNumber}
             </DialogTitle>
-            <DialogDescription asChild>
-              <p id="confirmLine" className="mt-3 mb-7 text-3xl font-bold text-foreground lg:text-4xl">
-                {boundTo ? `We'll call ${first(boundTo)}` : guestLine}
-              </p>
+            <DialogDescription render={<p id="confirmLine" className="mt-3 mb-7 text-3xl font-bold text-foreground lg:text-4xl" />}>
+              {boundTo ? `We'll call ${first(boundTo)}` : guestLine}
             </DialogDescription>
             <div className="chips flex flex-wrap items-center justify-center gap-3">
               <span
@@ -239,7 +232,7 @@ export default function ConfirmScreen({
               {!approved && (
                 <Button
                   id="notYou"
-                  variant="outline"
+                  variant="neutral"
                   disabled={resetting}
                   onClick={notYou}
                   className="h-16 rounded-full px-9 text-xl font-bold shadow-sm"
@@ -250,7 +243,7 @@ export default function ConfirmScreen({
               <Button
                 id="confirmDone"
                 ref={doneRef}
-                variant="secondary"
+                variant="neutral"
                 onClick={onClose}
                 className="h-16 rounded-full px-12 text-xl font-bold shadow-md"
               >

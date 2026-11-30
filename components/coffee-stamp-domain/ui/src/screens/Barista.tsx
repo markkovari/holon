@@ -41,9 +41,9 @@ function beep() {
 }
 
 const COLUMNS = [
-  { status: "queued", title: "Queued", count: "cntQueued", body: "colQueued", tone: "bg-warn/20 text-amber-700", edge: "border-l-warn" },
-  { status: "brewing", title: "Brewing", count: "cntBrewing", body: "colBrewing", tone: "bg-sky-500/15 text-sky-700", edge: "border-l-sky-500" },
-  { status: "ready", title: "Ready for pickup", count: "cntReady", body: "colReady", tone: "bg-ok/20 text-emerald-700", edge: "border-l-ok" },
+  { status: "queued", title: "Queued", count: "cntQueued", body: "colQueued", tone: "bg-warn text-black", edge: "border-l-warn" },
+  { status: "brewing", title: "Brewing", count: "cntBrewing", body: "colBrewing", tone: "bg-sky-300 text-black", edge: "border-l-sky-500" },
+  { status: "ready", title: "Ready for pickup", count: "cntReady", body: "colReady", tone: "bg-ok text-black", edge: "border-l-ok" },
 ] as const
 
 export default function Barista() {
@@ -184,7 +184,7 @@ function Board({ staff, shop }: { staff: ReturnType<typeof useStaff>; shop: stri
           <Badge id="roleBadge" className="rounded-full px-3.5 py-1.5 text-xs font-extrabold tracking-widest shadow-sm">
             {role.toUpperCase()}
           </Badge>
-          <Button id="signOut" variant="outline" className="rounded-xl shadow-xs" onClick={staff.signOut}>
+          <Button id="signOut" variant="neutral" className="rounded-xl shadow-xs" onClick={staff.signOut}>
             Sign out
           </Button>
         </div>
@@ -230,7 +230,7 @@ function Board({ staff, shop }: { staff: ReturnType<typeof useStaff>; shop: stri
             <section key={col.status} className="rounded-3xl bg-muted/70 p-3.5 shadow-inner ring-1 ring-border">
               <h3 className="mb-3 flex items-center justify-between px-1 text-xl font-bold">
                 <span>{col.title}</span>
-                <span id={col.count} className={cn("rounded-full px-3 py-0.5 text-sm font-extrabold", col.tone)}>{c[col.status]}</span>
+                <span id={col.count} className={cn("rounded-full border-2 border-border px-3 py-0.5 text-sm font-extrabold", col.tone)}>{c[col.status]}</span>
               </h3>
               <div id={col.body} className="flex flex-col gap-3">
                 {list.length ? (
@@ -295,9 +295,9 @@ function Ticket({ o, edge, fresh, onAdvance, onApprove }: { o: Json; edge: strin
       <div className="chips my-2 flex flex-wrap gap-1.5">
         {o.freeCoffee && <Badge className="chip free rounded-full bg-accent text-accent-foreground">FREE COFFEE</Badge>}
         {o.discountCents > 0 && !o.freeCoffee && (
-          <Badge className="chip promo rounded-full bg-ok/20 text-emerald-700">{o.priceCents > 0 ? `−${pct}% promo` : `−${eur(o.discountCents)}`}</Badge>
+          <Badge className="chip promo rounded-full bg-ok text-black">{o.priceCents > 0 ? `−${pct}% promo` : `−${eur(o.discountCents)}`}</Badge>
         )}
-        {paid && <Badge className="paidChip rounded-full bg-ok/20 text-emerald-700"><Check /> Paid</Badge>}
+        {paid && <Badge className="paidChip rounded-full bg-ok text-black"><Check /> Paid</Badge>}
       </div>
       <div className="charge mb-3 flex items-baseline justify-between rounded-xl bg-muted px-3.5 py-2">
         <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Charge</span>
@@ -308,7 +308,7 @@ function Ticket({ o, edge, fresh, onAdvance, onApprove }: { o: Json; edge: strin
           {main} {o.status !== "ready" && <ArrowRight />}
         </Button>
         {!paid && (
-          <Button className="approve h-14 rounded-xl border-ok/50 px-4 font-extrabold text-emerald-700" variant="outline" type="button" title="The customer paid up front" onClick={() => onApprove(o.id)}>
+          <Button className="approve h-14 rounded-xl px-4 font-extrabold" variant="neutral" type="button" title="The customer paid up front" onClick={() => onApprove(o.id)}>
             Paid ✓
           </Button>
         )}

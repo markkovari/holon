@@ -89,13 +89,13 @@ export default function OrderPanel({
                 </small>
               </div>
               <div className="qty flex items-center justify-end gap-2">
-                <Button type="button" variant="outline" aria-label={`One fewer ${l.drink}`} onClick={() => onBump(i, -1)} className="qtyMinus size-14 rounded-full shadow-sm">
+                <Button type="button" variant="neutral" aria-label={`One fewer ${l.drink}`} onClick={() => onBump(i, -1)} className="qtyMinus size-14 rounded-full shadow-sm">
                   <Minus className="size-6" />
                 </Button>
                 <output aria-live="polite" className="min-w-9 text-center text-3xl font-extrabold">
                   {l.qty}
                 </output>
-                <Button type="button" variant="outline" aria-label={`One more ${l.drink}`} onClick={() => onBump(i, 1)} className="qtyPlus size-14 rounded-full shadow-sm">
+                <Button type="button" variant="neutral" aria-label={`One more ${l.drink}`} onClick={() => onBump(i, 1)} className="qtyPlus size-14 rounded-full shadow-sm">
                   <Plus className="size-6" />
                 </Button>
                 <Button type="button" variant="ghost" aria-label={`Remove ${l.drink}`} onClick={() => onRemove(i)} className="removeLine ml-1 size-11 rounded-full text-muted-foreground">

@@ -214,8 +214,8 @@ function Hist({ rows, label, valueKey, total, labelWidth = 96 }: { rows: Json[];
         return (
           <div key={i} className="hist-row mb-2.5 grid items-center gap-3 text-sm" style={{ gridTemplateColumns: `${labelWidth}px 1fr 92px` }}>
             <span>{label(r)}</span>
-            <div className="h-4 overflow-hidden rounded-full bg-muted">
-              <div className="bar-fill h-full rounded-full bg-gradient-to-r from-chart-2 to-chart-3 transition-[width] duration-500" style={{ width: `${Math.round((v / max) * 100)}%` }} />
+            <div className="h-5 overflow-hidden rounded-base border-2 border-border bg-secondary-background">
+              <div className="bar-fill h-full border-r-2 border-border bg-main transition-[width] duration-500" style={{ width: `${Math.round((v / max) * 100)}%` }} />
             </div>
             <span className="n text-right tabular-nums">
               <b className="text-primary">{v}</b> <Muted>{total ? Math.round((v / total) * 100) + "%" : ""}</Muted>
@@ -428,10 +428,10 @@ export default function Trends({ req }: { req: Req }) {
             />
           </div>
           <div className="ml-auto flex gap-2">
-            <Button id="resetFilters" variant="secondary" className="rounded-xl shadow-sm" onClick={() => setF(DEFAULT)}>
+            <Button id="resetFilters" variant="neutral" className="rounded-xl shadow-sm" onClick={() => setF(DEFAULT)}>
               <RotateCcw /> Reset
             </Button>
-            <Button id="trendRefresh" variant="secondary" className="rounded-xl shadow-sm" onClick={() => void load()}>
+            <Button id="trendRefresh" variant="neutral" className="rounded-xl shadow-sm" onClick={() => void load()}>
               <RefreshCw /> Refresh
             </Button>
           </div>

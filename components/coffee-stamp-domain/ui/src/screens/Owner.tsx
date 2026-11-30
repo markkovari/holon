@@ -59,7 +59,7 @@ function Setup({ staff }: { staff: Staff }) {
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
-        <Button id="setupBtn" variant="secondary" size="lg" className="h-11 rounded-xl" onClick={create}>
+        <Button id="setupBtn" variant="neutral" size="lg" className="h-11 rounded-xl" onClick={create}>
           Create owner account
         </Button>
       </div>
@@ -110,7 +110,7 @@ export default function Owner() {
           <Badge id="roleBadge" className="role rounded-full px-3.5 py-1.5 text-xs font-extrabold tracking-widest shadow-md">
             OWNER
           </Badge>
-          <Button id="signOut" variant="secondary" className="rounded-xl shadow-sm" onClick={staff.signOut}>
+          <Button id="signOut" variant="neutral" className="rounded-xl shadow-sm" onClick={staff.signOut}>
             <LogOut /> Sign out
           </Button>
         </div>

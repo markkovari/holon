@@ -54,7 +54,7 @@ export default function StaffTab({ req }: { req: Req }) {
                   <TableCell>{s.email}</TableCell>
                   <TableCell>
                     <Badge
-                      variant="secondary"
+                      variant="neutral"
                       className={cn("role-pill rounded-full font-extrabold", s.role === "owner" ? "owner bg-accent text-accent-foreground" : "bg-sky-500/15 text-sky-700")}
                     >
                       {String(s.role || "").toUpperCase()}
@@ -86,7 +86,7 @@ export default function StaffTab({ req }: { req: Req }) {
             value={password}
             onChange={(e) => setPassword(e.target.value)}
           />
-          <Select value={role} onValueChange={setRole}>
+          <Select value={role} onValueChange={(v) => v && setRole(v)}>
             <SelectTrigger id="staffRole" className="h-11 w-full rounded-xl">
               <SelectValue />
             </SelectTrigger>

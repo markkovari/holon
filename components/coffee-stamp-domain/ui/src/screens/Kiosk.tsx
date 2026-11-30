@@ -309,7 +309,7 @@ export default function Kiosk() {
         {signedIn && (
           <Button
             id="inboxBtn"
-            variant="outline"
+            variant="neutral"
             aria-label="Open your messages"
             onClick={() => setInbox(true)}
             className="hbtn relative h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
@@ -329,7 +329,7 @@ export default function Kiosk() {
         {signedIn && (
           <Button
             id="signOutBtn"
-            variant="outline"
+            variant="neutral"
             aria-label="Sign out"
             onClick={() => signOut(false)}
             className="hbtn h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
@@ -419,7 +419,7 @@ export default function Kiosk() {
             <div id="signStrip">
               <Button
                 id="signInBtn"
-                variant="outline"
+                variant="neutral"
                 onClick={() => setSheet(true)}
                 className="h-20 w-full rounded-3xl border-2 border-dashed bg-card/60 text-xl font-semibold text-muted-foreground shadow-sm hover:text-foreground hover:shadow-md"
               >

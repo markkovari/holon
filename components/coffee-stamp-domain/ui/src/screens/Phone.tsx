@@ -157,7 +157,7 @@ export default function Phone({ pairId }: { pairId: string }) {
           <Button id="phoneLogin" size="lg" className="h-16 w-full rounded-2xl text-lg font-bold shadow-md" disabled={busy} onClick={submit}>
             {createMode ? "Create my account" : "Sign in"}
           </Button>
-          <Button id="phoneMode" variant="outline" size="lg" className="h-14 w-full rounded-2xl text-base" onClick={() => setCreateMode((m) => !m)}>
+          <Button id="phoneMode" variant="neutral" size="lg" className="h-14 w-full rounded-2xl text-base" onClick={() => setCreateMode((m) => !m)}>
             {createMode ? "I already have an account" : "Create an account"}
           </Button>
         </section>
@@ -197,7 +197,7 @@ export default function Phone({ pairId }: { pairId: string }) {
           >
             It was me
           </Button>
-          <Button id="notMe" variant="outline" size="lg" className="h-14 rounded-full px-8 text-base" disabled={busy} onClick={() => answer(false)}>
+          <Button id="notMe" variant="neutral" size="lg" className="h-14 rounded-full px-8 text-base" disabled={busy} onClick={() => answer(false)}>
             Not me
           </Button>
         </section>

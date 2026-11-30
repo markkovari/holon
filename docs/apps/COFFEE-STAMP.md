@@ -80,7 +80,7 @@ The shop's clock and hours are config: `utc-offset-minutes`, `opening-hour`, `cl
 
 ## The UI
 
-One single-page app (React, Tailwind, shadcn) in [`ui/`](../../components/coffee-stamp-domain/ui): the path picks the
+One single-page app (React, Tailwind, the [neobrutalism.dev](https://www.neobrutalism.dev) shadcn components on Base UI) in [`ui/`](../../components/coffee-stamp-domain/ui): the path picks the
 screen (`/` kiosk, `/barista`, `/owner`, `/m/{pairId}` phone), and the component serves the same page for all four.
 The built page `ui/dist/index.html` is committed because the wasm build embeds it with `include_str!` and needs no
 Node. After a change under `ui/src`: `cd components/coffee-stamp-domain/ui && npm ci && npm run build`, and commit `dist`.

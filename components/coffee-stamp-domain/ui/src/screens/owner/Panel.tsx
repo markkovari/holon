@@ -60,9 +60,9 @@ export function StatTile({ value, label }: { value: React.ReactNode; label: stri
 
 export function Bar({ pct, green }: { pct: number; green?: boolean }) {
   return (
-    <div className="h-3 overflow-hidden rounded-full bg-muted">
+    <div className="h-4 overflow-hidden rounded-base border-2 border-border bg-secondary-background">
       <div
-        className={cn("bar-fill h-full rounded-full transition-[width] duration-500", green ? "green bg-gradient-to-r from-emerald-500 to-emerald-300" : "bg-gradient-to-r from-chart-2 to-chart-3")}
+        className={cn("bar-fill h-full transition-[width] duration-500", pct > 0 && "border-r-2 border-border", green ? "green bg-ok" : "bg-main")}
         style={{ width: `${pct}%` }}
       />
     </div>
