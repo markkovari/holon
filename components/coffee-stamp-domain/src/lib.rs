@@ -68,10 +68,8 @@ use logic::{
     ANALYTICS_GROUP, ANALYTICS_PROJECT, DEFAULT_STAMPS_REQUIRED, EVENT_TOPIC,
 };
 
-const KIOSK_HTML: &str = include_str!("kiosk.html");
-const PHONE_HTML: &str = include_str!("phone.html");
-const BARISTA_HTML: &str = include_str!("barista.html");
-const OWNER_HTML: &str = include_str!("owner.html");
+// The one-page app (ui/, built with `npm run build`): the path picks the screen, so every page route serves it.
+const APP_HTML: &str = include_str!("../ui/dist/index.html");
 const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 guestio::guest_p3_read_body!(MAX_BODY_BYTES);
@@ -189,12 +187,9 @@ impl Guest for Component {
             };
         }
         match (&method, seg.as_slice()) {
-            (Method::Get, [""]) | (Method::Get, ["index.html"]) => {
-                respond(200, "text/html; charset=utf-8", KIOSK_HTML)
+            (Method::Get, [""] | ["index.html" | "barista" | "owner"] | ["m", _]) => {
+                respond(200, "text/html; charset=utf-8", APP_HTML)
             }
-            (Method::Get, ["barista"]) => respond(200, "text/html; charset=utf-8", BARISTA_HTML),
-            (Method::Get, ["owner"]) => respond(200, "text/html; charset=utf-8", OWNER_HTML),
-            (Method::Get, ["m", _]) => respond(200, "text/html; charset=utf-8", PHONE_HTML),
             (Method::Get, ["health"]) => respond(
                 200,
                 "application/json",

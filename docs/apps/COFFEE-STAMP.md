@@ -78,6 +78,13 @@ or ended one waits quietly on the owner's list ("Starts 1 Dec", "Season ended").
 The shop's clock and hours are config: `utc-offset-minutes`, `opening-hour`, `closing-hour`. A showcase shop can set
 `demo-data = "on"`, which lets the owner load a fortnight of generated history once (`POST /api/owner/demo-data`).
 
+## The UI
+
+One single-page app (React, Tailwind, shadcn) in [`ui/`](../../components/coffee-stamp-domain/ui): the path picks the
+screen (`/` kiosk, `/barista`, `/owner`, `/m/{pairId}` phone), and the component serves the same page for all four.
+The built page `ui/dist/index.html` is committed because the wasm build embeds it with `include_str!` and needs no
+Node. After a change under `ui/src`: `cd components/coffee-stamp-domain/ui && npm ci && npm run build`, and commit `dist`.
+
 ## Contract and checks
 
 The routes are listed in the header of

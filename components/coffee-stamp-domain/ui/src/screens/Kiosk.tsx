@@ -1,0 +1,448 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import { toast } from "sonner"
+import { Bell, Coffee, LogIn, LogOut } from "lucide-react"
+import { Button } from "@/components/ui/button"
+import { Card } from "@/components/ui/card"
+import { call, ApiError, type Json } from "@/lib/api"
+import { cn } from "@/lib/utils"
+import { addUnit, bump, coffees, dropGone, editActive, first, remove, totals as calcTotals, usualPicks } from "./kiosk/cart"
+import ConfirmScreen from "./kiosk/ConfirmScreen"
+import InboxSheet from "./kiosk/InboxSheet"
+import MenuColumn from "./kiosk/MenuColumn"
+import OrderPanel from "./kiosk/OrderPanel"
+import SignInSheet from "./kiosk/SignInSheet"
+import type { KioskCall } from "./kiosk/shared"
+import { emptyCart, MAX_COFFEES, type Bind, type CartState, type Menu, type Offer, type Order } from "./kiosk/types"
+
+const IDLE_SECS = 90
+const WARN_SECS = 15
+const tooMany = () => toast.error(`That's the most we can make in one order (${MAX_COFFEES}).`)
+
+interface Session {
+  token: string
+  me: Json
+}
+
+// A shared terminal: the customer's token lives in memory only, never in storage.
+export default function Kiosk() {
+  const [menu, setMenu] = useState<Menu | null>(null)
+  const [menuError, setMenuError] = useState(false)
+  const [shopName, setShopName] = useState("Roast & Ritual")
+  const [cart, setCart] = useState<CartState>(emptyCart)
+  const [promo, setPromo] = useState<string | null>(null)
+  const [free, setFree] = useState(false)
+  const [guestName, setGuestName] = useState("")
+  const [busy, setBusy] = useState(false)
+  const [session, setSession] = useState<Session | null>(null)
+  const [card, setCard] = useState<Json | null>(null)
+  const [offers, setOffers] = useState<Offer[]>([])
+  const [orders, setOrders] = useState<Json[]>([])
+  const [unread, setUnread] = useState(0)
+  const [sheet, setSheet] = useState(false)
+  const [inbox, setInbox] = useState(false)
+  const [confirm, setConfirm] = useState<{ order: Order; bind: Bind | null } | null>(null)
+  const [idleNote, setIdleNote] = useState("")
+
+  const tokenRef = useRef<string | null>(null)
+  const bindIdRef = useRef<string | null>(null)
+  const confirmOpenRef = useRef(false)
+  useEffect(() => {
+    confirmOpenRef.current = confirm !== null
+  }, [confirm])
+
+  /* ---------- api ---------- */
+  const signOutRef = useRef<(silent: boolean) => void>(() => {})
+  const api = useCallback<KioskCall>(async (path, opts = {}) => {
+    try {
+      return await call(path, {
+        method: opts.method,
+        body: opts.body,
+        token: opts.anon ? null : tokenRef.current,
+      }).then((d) => d as never)
+    } catch (e) {
+      if (e instanceof ApiError) {
+        if (e.net) throw new Error("We can't reach the shop right now. Please try again.", { cause: e })
+        if (e.status === 401 && tokenRef.current && !opts.anon) {
+          signOutRef.current(true)
+          throw new Error("You were signed out. Please sign in again.", { cause: e })
+        }
+      }
+      throw e
+    }
+  }, [])
+
+  /* ---------- menu ---------- */
+  const loadMenu = useCallback(async () => {
+    try {
+      setMenu(await api<Menu>("/api/menu", { anon: true }))
+      setMenuError(false)
+    } catch (e) {
+      setMenuError(true)
+      toast.error((e as Error).message)
+    }
+  }, [api])
+
+  // The owner can change the menu any time: re-read it, and drop cart lines that are no longer on it.
+  const refreshMenu = useCallback(async () => {
+    let fresh: Menu
+    try {
+      fresh = await api<Menu>("/api/menu", { anon: true })
+    } catch {
+      return
+    }
+    setMenu(fresh)
+    setCart((c) => {
+      const { state, gone } = dropGone(c, fresh)
+      ;[...new Set(gone)].forEach((n) => toast.error(`${n} is no longer available`))
+      return gone.length ? state : c
+    })
+  }, [api])
+
+  useEffect(() => {
+    void loadMenu()
+    api<{ shopName?: string }>("/api/config", { anon: true })
+      .then((c) => {
+        if (c.shopName) {
+          setShopName(c.shopName)
+          document.title = c.shopName + " — Order"
+        }
+      })
+      .catch(() => {})
+    const t = setInterval(() => void refreshMenu(), 5 * 60 * 1000)
+    return () => clearInterval(t)
+  }, [api, loadMenu, refreshMenu])
+
+  /* ---------- member ---------- */
+  const refreshMember = useCallback(async () => {
+    const [c, o, ord, inb] = await Promise.all([
+      api("/api/me/card").catch(() => null),
+      api<{ offers?: Offer[] }>("/api/me/offers").catch(() => ({ offers: [] as Offer[] })),
+      api<{ orders?: Json[] }>("/api/me/orders").catch(() => ({ orders: [] as Json[] })),
+      api<{ unread?: number }>("/api/me/inbox").catch(() => ({ unread: 0 })),
+    ])
+    if (!tokenRef.current) return
+    setCard(c)
+    setOffers(o.offers || [])
+    setOrders(ord.orders || [])
+    setUnread(inb.unread || 0)
+  }, [api])
+
+  const closeConfirm = useCallback(() => {
+    if (confirmOpenRef.current && bindIdRef.current) {
+      void call(`/api/kiosk/pair/${encodeURIComponent(bindIdRef.current)}/close`, { method: "POST" }).catch(() => {})
+    }
+    bindIdRef.current = null
+    confirmOpenRef.current = false
+    setConfirm(null)
+    void refreshMenu()
+  }, [refreshMenu])
+
+  const resetCart = useCallback(() => {
+    setCart(emptyCart)
+    setPromo(null)
+    setFree(false)
+    setGuestName("")
+  }, [])
+
+  const signOut = useCallback(
+    (silent: boolean) => {
+      const t = tokenRef.current
+      tokenRef.current = null
+      if (t) void fetch("/api/logout", { method: "POST", headers: { authorization: "Bearer " + t } }).catch(() => {})
+      setSession(null)
+      setCard(null)
+      setOffers([])
+      setOrders([])
+      setUnread(0)
+      setIdleNote("")
+      setInbox(false)
+      closeConfirm()
+      resetCart()
+      if (!silent) toast("Signed out. See you next time!")
+    },
+    [closeConfirm, resetCart],
+  )
+  useEffect(() => {
+    signOutRef.current = signOut
+  }, [signOut])
+
+  const signIn = useCallback(
+    async (token: string, name?: string) => {
+      tokenRef.current = token
+      let me: Json
+      try {
+        me = await api("/api/me")
+      } catch {
+        tokenRef.current = null
+        return
+      }
+      if (!me.name && name) me.name = name
+      setSession({ token, me })
+      toast.success(`Welcome back, ${first(me.name) || "friend"}!`)
+      await refreshMember()
+    },
+    [api, refreshMember],
+  )
+
+  /* ---------- idle sign-out ---------- */
+  const idleLeft = useRef(IDLE_SECS)
+  useEffect(() => {
+    if (!session) return
+    idleLeft.current = IDLE_SECS
+    const tick = setInterval(() => {
+      if (confirmOpenRef.current) {
+        idleLeft.current = IDLE_SECS
+        setIdleNote("")
+        return
+      }
+      idleLeft.current -= 1
+      if (idleLeft.current <= 0) {
+        signOutRef.current(true)
+        toast("Signed out to keep your account safe.")
+      } else if (idleLeft.current <= WARN_SECS) setIdleNote(`Signing out in ${idleLeft.current}s — tap to stay`)
+    }, 1000)
+    const touch = () => {
+      idleLeft.current = IDLE_SECS
+      setIdleNote("")
+    }
+    const evs = ["pointerdown", "keydown", "touchstart"]
+    evs.forEach((e) => document.addEventListener(e, touch, { passive: true }))
+    return () => {
+      clearInterval(tick)
+      evs.forEach((e) => document.removeEventListener(e, touch))
+    }
+  }, [session])
+
+  /* ---------- derived ---------- */
+  const signedIn = session !== null
+  const freeVouchers = useMemo(
+    () => (card?.vouchers || []).filter((v: Json) => !v.redeemed && !v.redeemedAt && v.status !== "redeemed"),
+    [card],
+  )
+  const showFree = signedIn && freeVouchers.length > 0
+  const freeOn = free && showFree
+  const offer = offers.find((o) => o.id === promo)
+  const totals = useMemo(() => (menu ? calcTotals(menu, cart, freeOn, offer) : { gross: 0, disc: 0, net: 0 }), [menu, cart, freeOn, offer])
+  const usual = useMemo(() => (menu && signedIn ? usualPicks(orders, menu) : []), [menu, signedIn, orders])
+
+  /* ---------- cart handlers ---------- */
+  const apply = (r: CartState | "max" | "empty") => {
+    if (r === "max") return tooMany()
+    if (r === "empty") return void toast("Pick a drink first.")
+    setCart(r)
+  }
+  const onDrink = (name: string) => menu && apply(addUnit(cart, menu, name))
+  const onSize = (size: string) =>
+    apply(
+      editActive(cart, (n) => {
+        n.size = size
+      }),
+    )
+  const onMod = (m: string) =>
+    apply(
+      editActive(cart, (n) => {
+        n.mods = n.mods.includes(m) ? n.mods.filter((x) => x !== m) : [...n.mods, m]
+      }),
+    )
+  const onUsual = (i: number) => {
+    const pick = usual[i]
+    if (!pick) return
+    let room = MAX_COFFEES
+    const lines = []
+    for (const it of pick.items) {
+      const q = Math.min(it.qty, room)
+      if (q > 0) lines.push({ ...it, mods: [...it.mods], qty: q })
+      room -= q
+    }
+    setCart({ lines, active: 0 })
+    toast("In your cart. Tap Order when you're ready.")
+  }
+
+  const placeOrder = async () => {
+    if (!cart.lines.length || busy) return
+    setBusy(true)
+    try {
+      const body: Json = { items: cart.lines.map((l) => ({ drink: l.drink, size: l.size, mods: l.mods, qty: l.qty })) }
+      if (tokenRef.current) {
+        if (offer) body.promoId = offer.id
+        if (freeOn) body.freeCoffee = true
+      } else if (guestName.trim()) body.name = guestName.trim()
+      const res = await api<{ order: Order; bind: Bind | null }>("/api/orders", { method: "POST", body })
+      resetCart()
+      setConfirm({ order: res.order, bind: res.bind })
+      if (tokenRef.current) void refreshMember()
+    } catch (e) {
+      toast.error((e as Error).message)
+      void refreshMenu()
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const onApproved = useCallback(() => {
+    if (tokenRef.current) void refreshMember()
+  }, [refreshMember])
+
+  /* ---------- card ---------- */
+  const need: number = card?.stampsRequired || 8
+  const have = Math.min(card?.card?.stamps || 0, need)
+  const left: number = card?.stampsRemaining ?? Math.max(0, need - have)
+  const name = session ? first(session.me.name) : ""
+
+  return (
+    <div className="wrap mx-auto max-w-[1840px] px-4 pt-4 pb-10 select-none lg:px-10 lg:pt-7">
+      <header className="mb-6 flex items-center gap-4">
+        <div id="brand" className="flex flex-1 items-center gap-4 text-3xl font-extrabold tracking-tight lg:text-4xl">
+          <span className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-md" aria-hidden="true">
+            <Coffee className="size-7" />
+          </span>
+          <div>
+            <span id="shopName">{shopName}</span>
+            <small className="block text-base font-medium tracking-normal text-muted-foreground lg:text-lg">Tap a drink. That's it.</small>
+          </div>
+        </div>
+        {idleNote && (
+          <span id="idleNote" role="status" className="text-lg font-semibold text-amber-700">
+            {idleNote}
+          </span>
+        )}
+        {signedIn && (
+          <Button
+            id="inboxBtn"
+            variant="outline"
+            aria-label="Open your messages"
+            onClick={() => setInbox(true)}
+            className="hbtn relative h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
+          >
+            <Bell className="size-5" /> Messages
+            {unread > 0 && (
+              <span
+                id="inboxBadge"
+                aria-label="unread"
+                className="absolute -top-2 -right-1 grid h-8 min-w-8 place-items-center rounded-full bg-primary px-2 text-base font-extrabold text-primary-foreground shadow-md"
+              >
+                {unread}
+              </span>
+            )}
+          </Button>
+        )}
+        {signedIn && (
+          <Button
+            id="signOutBtn"
+            variant="outline"
+            aria-label="Sign out"
+            onClick={() => signOut(false)}
+            className="hbtn h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
+          >
+            <LogOut className="size-5" /> Sign out
+          </Button>
+        )}
+      </header>
+
+      <main className="grid items-start gap-9 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
+        <MenuColumn
+          menu={menu}
+          cart={cart}
+          usual={usual}
+          onDrink={onDrink}
+          onSize={onSize}
+          onMod={onMod}
+          onUsual={onUsual}
+          menuError={menuError}
+          onRetry={() => void loadMenu()}
+        />
+
+        <aside className="stack flex flex-col gap-5">
+          <OrderPanel
+            menu={menu}
+            cart={cart}
+            signedInAs={session ? session.me.name || "" : null}
+            offers={offers}
+            promo={offer?.id ?? null}
+            showFree={showFree}
+            free={freeOn}
+            totals={totals}
+            coffeeCount={coffees(cart)}
+            busy={busy}
+            name={guestName}
+            onName={setGuestName}
+            onSelect={(i) => setCart((c) => ({ ...c, active: i }))}
+            onBump={(i, by) => apply(bump(cart, i, by))}
+            onRemove={(i) => setCart(remove(cart, i))}
+            onOffer={(id) => {
+              const on = promo === id
+              setPromo(on ? null : id)
+              if (!on) setFree(false)
+            }}
+            onFree={() => {
+              setFree(!freeOn)
+              if (!freeOn) setPromo(null)
+            }}
+            onOrder={() => void placeOrder()}
+            onSignIn={() => setSheet(true)}
+          />
+
+          {signedIn && (
+            <Card id="signedIn" className="stack gap-3 p-6 shadow-lg">
+              <div id="greeting" className="text-3xl font-extrabold">
+                Hi {name || "there"} 👋
+              </div>
+              {card && (
+                <div id="card">
+                  <div id="cardDots" aria-hidden="true" className="my-3 flex flex-wrap gap-2.5">
+                    {Array.from({ length: need }, (_, i) => (
+                      <span
+                        key={i}
+                        className={cn(
+                          "dot grid size-11 place-items-center rounded-full border-4 border-dashed border-border text-xl shadow-xs",
+                          i < have && "on border-solid border-primary bg-accent shadow-md",
+                        )}
+                      >
+                        {i < have ? "☕" : ""}
+                      </span>
+                    ))}
+                  </div>
+                  <div id="cardText" className="text-xl text-muted-foreground">
+                    {left > 0 ? `${left} more ${left === 1 ? "coffee" : "coffees"} until a free one` : "Your next coffee is on us!"}
+                  </div>
+                  {freeVouchers.length > 0 && (
+                    <div id="voucherNote" className="mt-4 rounded-2xl border border-emerald-500/50 bg-emerald-50 px-5 py-4 text-xl font-bold text-emerald-800 shadow-sm">
+                      🎁 You have a free coffee{freeVouchers.length > 1 ? ` (×${freeVouchers.length})` : ""}. Tap “Use my free coffee” when you order.
+                    </div>
+                  )}
+                </div>
+              )}
+            </Card>
+          )}
+
+          {!signedIn && (
+            <div id="signStrip">
+              <Button
+                id="signInBtn"
+                variant="outline"
+                onClick={() => setSheet(true)}
+                className="h-20 w-full rounded-3xl border-2 border-dashed bg-card/60 text-xl font-semibold text-muted-foreground shadow-sm hover:text-foreground hover:shadow-md"
+              >
+                <LogIn className="size-6" /> Sign in for stamps &amp; offers
+              </Button>
+            </div>
+          )}
+        </aside>
+      </main>
+
+      {sheet && <SignInSheet api={api} onSignedIn={signIn} onClose={() => setSheet(false)} />}
+      {inbox && <InboxSheet api={api} onClose={() => setInbox(false)} onRead={() => setUnread(0)} />}
+      {confirm && (
+        <ConfirmScreen
+          key={confirm.order.id}
+          order={confirm.order}
+          bind={confirm.bind}
+          api={api}
+          onClose={closeConfirm}
+          onApproved={onApproved}
+          onBindId={(id) => (bindIdRef.current = id)}
+        />
+      )}
+    </div>
+  )
+}
