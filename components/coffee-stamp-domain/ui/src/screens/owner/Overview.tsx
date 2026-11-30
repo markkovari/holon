@@ -6,12 +6,12 @@ import { num, usePoll, type Req } from "./util"
 
 const KIND_TINT: Record<string, string> = {
   bound: "bg-teal-500/15 text-teal-700",
-  order: "bg-sky-500/15 text-sky-700",
-  voucher: "bg-emerald-500/15 text-emerald-700",
-  sent: "bg-amber-500/20 text-amber-800",
-  purchase: "bg-emerald-500/15 text-emerald-700",
-  stamp: "bg-amber-500/20 text-amber-800",
-  claim: "bg-yellow-500/20 text-yellow-800",
+  order: "bg-info-container text-on-info-container",
+  voucher: "bg-ok-container text-on-ok-container",
+  sent: "bg-warn-container text-on-warn-container",
+  purchase: "bg-ok-container text-on-ok-container",
+  stamp: "bg-warn-container text-on-warn-container",
+  claim: "bg-warn-container text-on-warn-container",
 }
 
 function kindClass(kind: string) {

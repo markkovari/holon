@@ -16,9 +16,9 @@ const STATE_RANK: Record<string, number> = { "in-season": 0, active: 1, upcoming
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"]
 
 const CHIP_TINT: Record<string, string> = {
-  active: "bg-emerald-500/15 text-emerald-700",
-  "in-season": "bg-amber-500/20 text-amber-800",
-  upcoming: "bg-sky-500/15 text-sky-700",
+  active: "bg-ok-container text-on-ok-container",
+  "in-season": "bg-warn-container text-on-warn-container",
+  upcoming: "bg-info-container text-on-info-container",
   "hidden-c": "bg-muted text-muted-foreground",
   ended: "bg-muted text-muted-foreground",
 }
@@ -257,13 +257,13 @@ export default function MenuTab({ req }: { req: Req }) {
               className="size-5 rounded-md"
             />
             <span>
-              <Leaf className="mr-1 inline size-4 text-amber-700" /> Seasonal
+              <Leaf className="mr-1 inline size-4 text-on-warn-container" /> Seasonal
               <small className="block text-xs font-medium text-muted-foreground">Only on the menu between two dates</small>
             </span>
           </label>
 
           {form.seasonal && (
-            <div id="menuSeasonBox" className="flex flex-col gap-3 rounded-2xl border border-dashed border-amber-500/60 bg-amber-500/5 p-3.5">
+            <div id="menuSeasonBox" className="flex flex-col gap-3 rounded-2xl border border-dashed border-warn bg-warn-container p-3.5">
               <div className="flex flex-wrap items-end gap-3">
                 <Field label="From" htmlFor="menuFrom">
                   <Input id="menuFrom" type="date" className="h-11 rounded-xl" value={form.from} onChange={(e) => patch({ from: e.target.value })} />
@@ -302,7 +302,7 @@ export default function MenuTab({ req }: { req: Req }) {
               </Button>
             )}
           </div>
-          <div id="menuMsg" role="status" className={cn("min-h-5 text-sm", msg.ok ? "ok text-emerald-700" : "text-destructive")}>
+          <div id="menuMsg" role="status" className={cn("min-h-5 text-sm", msg.ok ? "ok text-on-ok-container" : "text-destructive")}>
             {msg.text}
           </div>
         </div>
@@ -339,7 +339,7 @@ export default function MenuTab({ req }: { req: Req }) {
                       key={it.id}
                       className={cn(
                         "menuItem grid grid-cols-[1fr_auto] items-center gap-x-4 gap-y-2 rounded-2xl border bg-card px-4 py-3.5 shadow-sm transition-shadow hover:shadow-md xl:grid-cols-[1fr_auto_auto]",
-                        it.state === "in-season" && "border-amber-500/60 bg-gradient-to-br from-amber-500/10 to-card",
+                        it.state === "in-season" && "border-warn bg-warn-container/40",
                         (it.state === "hidden" || it.state === "ended") && "opacity-60",
                         editId === it.id && "editing ring-2 ring-ring",
                       )}

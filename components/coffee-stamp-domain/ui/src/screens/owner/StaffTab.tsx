@@ -55,7 +55,7 @@ export default function StaffTab({ req }: { req: Req }) {
                   <TableCell>
                     <Badge
                       variant="neutral"
-                      className={cn("role-pill rounded-full font-extrabold", s.role === "owner" ? "owner bg-accent text-accent-foreground" : "bg-sky-500/15 text-sky-700")}
+                      className={cn("role-pill rounded-full font-extrabold", s.role === "owner" ? "owner bg-accent text-accent-foreground" : "bg-info-container text-on-info-container")}
                     >
                       {String(s.role || "").toUpperCase()}
                     </Badge>

@@ -5,29 +5,31 @@ import * as React from "react"
 
 import { cn } from "@/lib/utils"
 
+// Material 3 buttons. Always a pill: the radius is important so a screen's own rounded-xl cannot square one off.
 const buttonVariants = cva(
-  "inline-flex items-center justify-center whitespace-nowrap rounded-base text-sm font-base ring-offset-white transition-all gap-2 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 focus-visible:outline-hidden focus-visible:ring-2 focus-visible:ring-black focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 data-disabled:pointer-events-none data-disabled:opacity-50",
+  "inline-flex items-center justify-center whitespace-nowrap rounded-full! text-sm font-medium gap-2 transition-[background-color,box-shadow,transform] duration-200 outline-none [&_svg]:pointer-events-none [&_svg]:size-[1.125rem] [&_svg]:shrink-0 focus-visible:ring-4 focus-visible:ring-primary/30 active:scale-[0.98] disabled:pointer-events-none disabled:opacity-40 data-disabled:pointer-events-none data-disabled:opacity-40",
   {
     variants: {
       variant: {
-        default:
-          "text-main-foreground bg-main border-2 border-border shadow-shadow hover:translate-x-boxShadowX hover:translate-y-boxShadowY hover:shadow-none",
-        noShadow: "text-main-foreground bg-main border-2 border-border",
-        ghost: "bg-transparent text-foreground border-2 border-transparent hover:border-border hover:bg-secondary-background",
-        neutral:
-          "bg-secondary-background text-foreground border-2 border-border shadow-shadow hover:translate-x-boxShadowX hover:translate-y-boxShadowY hover:shadow-none",
-        reverse:
-          "text-main-foreground bg-main border-2 border-border hover:translate-x-reverseBoxShadowX hover:translate-y-reverseBoxShadowY hover:shadow-shadow",
+        // filled
+        default: "bg-primary text-primary-foreground shadow-sm hover:bg-primary/92 hover:shadow-md",
+        noShadow: "bg-primary text-primary-foreground hover:bg-primary/92",
+        // tonal
+        neutral: "bg-secondary-container text-on-secondary-container hover:shadow-sm hover:brightness-[0.97]",
+        // outlined
+        reverse: "border border-outline bg-transparent text-primary hover:bg-primary/8",
+        // text
+        ghost: "bg-transparent text-primary hover:bg-primary/8",
       },
       size: {
-        default: "h-10 px-4 py-2",
-        xs: "h-8 gap-1.5 px-2.5 text-xs [&_svg]:size-3.5",
-        sm: "h-9 px-3",
-        lg: "h-11 px-8",
-        icon: "size-10",
-        "icon-xs": "size-8 [&_svg]:size-3.5",
-        "icon-sm": "size-9",
-        "icon-lg": "size-11",
+        default: "h-10 px-6",
+        xs: "h-8 gap-1.5 px-3 text-xs [&_svg]:size-3.5",
+        sm: "h-9 px-4",
+        lg: "h-14 px-8 text-base",
+        icon: "size-10 px-0",
+        "icon-xs": "size-8 px-0 [&_svg]:size-3.5",
+        "icon-sm": "size-9 px-0",
+        "icon-lg": "size-14 px-0",
       },
     },
     defaultVariants: {

@@ -1,14 +1,16 @@
 @import "tailwindcss";
 @import "tw-animate-css";
-@import "@fontsource-variable/geist";
+@import "@fontsource/roboto/latin-400.css";
+@import "@fontsource/roboto/latin-500.css";
+@import "@fontsource/roboto/latin-700.css";
 
-/* Neobrutalism (neobrutalism.dev) in a coffee palette: cream paper, amber for the main colour, 2px black
-   borders and hard offset shadows. Light only, like the kit. The screens still say shadow-md or rounded-2xl;
-   those steps are mapped to hard shadows and small radii here, so a step up is a bigger offset, not a blur. */
+/* Material You in a coffee palette: a tonal scheme generated from the seed #6F4E37. Warm paper background, tonal
+   surfaces instead of outlines, pill buttons, large radii and soft elevation. Light only. The component names
+   (--main, --secondary-background, shadow-shadow) are the kit's; the values are Material 3's. */
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: 'Geist Variable', sans-serif;
+    --font-sans: 'Roboto', system-ui, sans-serif;
 
     --color-background: var(--background);
     --color-foreground: var(--foreground);
@@ -28,6 +30,7 @@
     --color-border: var(--border);
     --color-input: var(--input);
     --color-ring: var(--ring);
+    --color-outline: var(--input);
     --color-chart-1: var(--chart-1);
     --color-chart-2: var(--chart-2);
     --color-chart-3: var(--chart-3);
@@ -37,33 +40,43 @@
     --color-main: var(--main);
     --color-main-foreground: var(--main-foreground);
     --color-secondary-background: var(--secondary-background);
+    --color-secondary-container: var(--secondary-container);
+    --color-on-secondary-container: var(--on-secondary-container);
     --color-overlay: var(--overlay);
     --color-ok: var(--ok);
+    --color-ok-container: var(--ok-container);
+    --color-on-ok-container: var(--on-ok-container);
     --color-warn: var(--warn);
+    --color-warn-container: var(--warn-container);
+    --color-on-warn-container: var(--on-warn-container);
+    --color-info: var(--info);
+    --color-info-container: var(--info-container);
+    --color-on-info-container: var(--on-info-container);
 
-    --radius-base: 5px;
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+    --radius-base: 12px;
+    --radius-sm: 0.5rem;
+    --radius-md: 0.75rem;
+    --radius-lg: 1rem;
+    --radius-xl: 1.25rem;
+    --radius-2xl: 1.5rem;
+    --radius-3xl: 1.75rem;
+    --radius-4xl: 2rem;
 
-    --font-weight-base: 500;
-    --font-weight-heading: 700;
+    --font-weight-base: 400;
+    --font-weight-heading: 500;
 
-    --spacing-boxShadowX: 4px;
-    --spacing-boxShadowY: 4px;
-    --spacing-reverseBoxShadowX: -4px;
-    --spacing-reverseBoxShadowY: -4px;
+    --spacing-boxShadowX: 0px;
+    --spacing-boxShadowY: 0px;
+    --spacing-reverseBoxShadowX: 0px;
+    --spacing-reverseBoxShadowY: 0px;
 
-    --shadow-xs: 1px 1px 0 0 var(--border);
-    --shadow-sm: 2px 2px 0 0 var(--border);
-    --shadow-md: 4px 4px 0 0 var(--border);
-    --shadow-lg: 6px 6px 0 0 var(--border);
-    --shadow-xl: 8px 8px 0 0 var(--border);
-    --shadow-2xl: 10px 10px 0 0 var(--border);
+    /* Material elevation levels 1 to 3, tinted warm. Surfaces carry most of the separation; shadows stay faint. */
+    --shadow-xs: none;
+    --shadow-sm: none;
+    --shadow-md: 0 1px 2px rgb(32 26 23 / 0.22), 0 2px 6px 2px rgb(32 26 23 / 0.1);
+    --shadow-lg: 0 1px 3px rgb(32 26 23 / 0.22), 0 4px 8px 3px rgb(32 26 23 / 0.1);
+    --shadow-xl: 0 2px 3px rgb(32 26 23 / 0.2), 0 6px 10px 4px rgb(32 26 23 / 0.12);
+    --shadow-2xl: 0 4px 4px rgb(32 26 23 / 0.2), 0 8px 12px 6px rgb(32 26 23 / 0.12);
     --shadow-shadow: var(--shadow);
 
     --animate-marquee: marquee 5s linear infinite;
@@ -73,38 +86,47 @@
 }
 
 :root {
-    --background: oklch(0.96 0.045 85);
-    --foreground: oklch(0% 0 0);
-    --card: oklch(100% 0 0);
-    --card-foreground: oklch(0% 0 0);
-    --popover: oklch(100% 0 0);
-    --popover-foreground: oklch(0% 0 0);
-    --primary: oklch(0.38 0.07 50);
-    --primary-foreground: oklch(1 0 0);
-    --secondary: oklch(0.92 0.07 82);
-    --secondary-foreground: oklch(0% 0 0);
-    --muted: oklch(0.93 0.05 84);
-    --muted-foreground: oklch(0.42 0.04 60);
-    --accent: oklch(0.93 0.14 95);
-    --accent-foreground: oklch(0% 0 0);
-    --destructive: oklch(0.68 0.2 25);
-    --border: oklch(0% 0 0);
-    --input: oklch(0% 0 0);
-    --ring: oklch(0% 0 0);
-    --chart-1: oklch(0.78 0.15 65);
-    --chart-2: oklch(0.65 0.2 28);
-    --chart-3: oklch(0.88 0.17 95);
-    --chart-4: oklch(0.8 0.2 155);
-    --chart-5: oklch(0.65 0.16 280);
-    --chart-active-dot: #000;
-    --radius: 0.3rem;
-    --main: oklch(0.8 0.15 70);
-    --main-foreground: oklch(0% 0 0);
-    --secondary-background: oklch(100% 0 0);
-    --overlay: oklch(0% 0 0 / 0.8);
-    --shadow: 4px 4px 0px 0px var(--border);
-    --ok: oklch(0.8 0.2 155);
-    --warn: oklch(0.88 0.17 95);
+    --background: #fff8f5;
+    --foreground: #201a17;
+    --card: #f6ede8;
+    --card-foreground: #201a17;
+    --popover: #fff8f5;
+    --popover-foreground: #201a17;
+    --primary: #6f4e37;
+    --primary-foreground: #ffffff;
+    --secondary: #ecdfd6;
+    --secondary-foreground: #2a1708;
+    --muted: #ecdfd6;
+    --muted-foreground: #51443b;
+    --accent: #f9ddc8;
+    --accent-foreground: #2a1708;
+    --destructive: #ba1a1a;
+    --border: #e8dacf;
+    --input: #85746a;
+    --ring: #6f4e37;
+    --chart-1: #6f4e37;
+    --chart-2: #a47551;
+    --chart-3: #c9a27c;
+    --chart-4: #4c662b;
+    --chart-5: #5a6b86;
+    --chart-active-dot: #201a17;
+    --radius: 0.75rem;
+    --main: #6f4e37;
+    --main-foreground: #ffffff;
+    --secondary-background: #f6ede8;
+    --secondary-container: #f2dfd2;
+    --on-secondary-container: #2a1708;
+    --overlay: rgb(32 26 23 / 0.32);
+    --shadow: 0 1px 2px rgb(32 26 23 / 0.22), 0 1px 3px 1px rgb(32 26 23 / 0.1);
+    --ok: #4c662b;
+    --ok-container: #cdeda3;
+    --on-ok-container: #102000;
+    --warn: #e0a100;
+    --warn-container: #ffdea6;
+    --on-warn-container: #271900;
+    --info: #3b8ee0;
+    --info-container: #d6e3ff;
+    --on-info-container: #001b3e;
 }
 
 @layer base {
@@ -113,9 +135,6 @@
   }
   body {
     @apply bg-background text-foreground antialiased;
-    background-image: radial-gradient(oklch(0% 0 0 / 0.14) 1px, transparent 1px);
-    background-size: 18px 18px;
-    background-attachment: fixed;
     min-height: 100vh;
   }
   html {
@@ -130,24 +149,23 @@
 }
 
 @layer components {
-  /* Anything built from a plain div and not a Card still wants the kit's frame. */
   .elev-1 { box-shadow: var(--shadow-sm); }
   .elev-2 { box-shadow: var(--shadow-md); }
   .elev-3 { box-shadow: var(--shadow-lg); }
   .elev-4 { box-shadow: var(--shadow-xl); }
-  /* A tile that presses: it lifts toward the light on hover and sinks into its shadow on press. */
-  .lift { transition: transform 120ms ease, box-shadow 120ms ease; }
-  .lift:hover { transform: translate(-2px, -2px); box-shadow: var(--shadow-lg); }
-  .lift:active { transform: translate(2px, 2px); box-shadow: var(--shadow-xs); }
+  /* A tile that lifts a level on hover and settles on press. */
+  .lift { transition: transform 160ms ease, box-shadow 160ms ease, background-color 160ms ease; }
+  .lift:hover { box-shadow: var(--shadow-md); }
+  .lift:active { transform: scale(0.985); box-shadow: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
   * { transition: none !important; animation: none !important; }
 }
 
-/* A new order's ticket flashes once so the barista's eye lands on it. */
+/* A new order's ticket pulses once in the primary container so the barista's eye lands on it. */
 @keyframes fresh {
-  0% { background: var(--accent); transform: translate(-3px, -3px); box-shadow: 8px 8px 0 0 var(--border); }
-  100% { box-shadow: var(--shadow-md); }
+  0% { background: var(--accent); box-shadow: 0 0 0 4px rgb(111 78 55 / 0.25); }
+  100% { box-shadow: var(--shadow-sm); }
 }
 .ticket.new { animation: fresh 3.5s ease-out; }

@@ -34,7 +34,7 @@ const Toaster = ({ ...props }: ToasterProps) => {
       }
       toastOptions={{
         classNames: {
-          toast: "!rounded-base !border-2 !border-border !font-bold !shadow-shadow",
+          toast: "!rounded-xl !border-0 !bg-[#362f2b] !text-[#fbeee8] !font-medium !shadow-lg",
         },
       }}
       {...props}

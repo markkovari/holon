@@ -118,7 +118,7 @@ export default function MenuColumn({
                       <span className="foot mt-auto flex flex-wrap items-center justify-between gap-2">
                         <span className="price text-2xl font-bold text-primary">{eur(d.priceCents)}</span>
                         {d.seasonal && (
-                          <Badge className="badge h-auto rounded-full border border-amber-600/40 bg-amber-100 px-2.5 py-0.5 text-sm font-bold text-amber-900">
+                          <Badge className="badge h-auto rounded-full border-0 bg-warn-container px-2.5 py-0.5 text-sm font-bold text-on-warn-container">
                             🍂 Seasonal{d.until ? ` · until ${shortDate(d.until)}` : ""}
                           </Badge>
                         )}

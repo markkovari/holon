@@ -18,8 +18,8 @@ function promoState(p: Json): string {
 }
 
 const STATE_TINT: Record<string, string> = {
-  draft: "bg-amber-500/20 text-amber-800",
-  sent: "bg-emerald-500/20 text-emerald-700",
+  draft: "bg-warn-container text-on-warn-container",
+  sent: "bg-ok-container text-on-ok-container",
   ended: "bg-muted text-muted-foreground",
 }
 
@@ -144,7 +144,7 @@ export default function Promos({ req }: { req: Req }) {
                       </Button>
                     </div>
                   )}
-                  {results[p.id] && <div className="promoResult basis-full text-sm text-emerald-700">{results[p.id]}</div>}
+                  {results[p.id] && <div className="promoResult basis-full text-sm text-on-ok-container">{results[p.id]}</div>}
                 </div>
               )
             })

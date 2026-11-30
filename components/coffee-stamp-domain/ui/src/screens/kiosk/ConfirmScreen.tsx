@@ -18,9 +18,9 @@ const STATUS: Record<string, [string, string]> = {
 }
 const STATUS_STYLE: Record<string, string> = {
   queued: "border-border bg-secondary text-secondary-foreground",
-  brewing: "border-sky-500 bg-sky-50 text-sky-800",
-  ready: "border-emerald-500 bg-emerald-50 text-emerald-800",
-  picked_up: "border-emerald-500 bg-emerald-50 text-emerald-800",
+  brewing: "border-info bg-info-container text-on-info-container",
+  ready: "border-ok bg-ok-container text-on-ok-container",
+  picked_up: "border-ok bg-ok-container text-on-ok-container",
 }
 
 type BindState = "none" | "qr" | "expired" | "bound"
@@ -207,7 +207,7 @@ export default function ConfirmScreen({
               {approved && (
                 <span
                   id="confirmApproved"
-                  className="inline-block rounded-full border-2 border-emerald-500 bg-emerald-50 px-8 py-4 text-3xl font-extrabold text-emerald-800 shadow-md"
+                  className="inline-block rounded-full border-2 border-ok bg-ok-container px-8 py-4 text-3xl font-extrabold text-on-ok-container shadow-md"
                 >
                   Paid ✓
                 </span>
@@ -275,7 +275,7 @@ export default function ConfirmScreen({
               {boundTo && (
                 <div
                   id="bindDone"
-                  className="rounded-3xl border-2 border-emerald-500 bg-emerald-50 px-7 py-6 text-3xl font-extrabold text-emerald-800 shadow-md"
+                  className="rounded-3xl border-2 border-ok bg-ok-container px-7 py-6 text-3xl font-extrabold text-on-ok-container shadow-md"
                 >
                   Stamp will count when you pay ✓
                 </div>

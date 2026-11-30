@@ -302,7 +302,7 @@ export default function Kiosk() {
           </div>
         </div>
         {idleNote && (
-          <span id="idleNote" role="status" className="text-lg font-semibold text-amber-700">
+          <span id="idleNote" role="status" className="text-lg font-semibold text-on-warn-container">
             {idleNote}
           </span>
         )}
@@ -406,7 +406,7 @@ export default function Kiosk() {
                     {left > 0 ? `${left} more ${left === 1 ? "coffee" : "coffees"} until a free one` : "Your next coffee is on us!"}
                   </div>
                   {freeVouchers.length > 0 && (
-                    <div id="voucherNote" className="mt-4 rounded-2xl border border-emerald-500/50 bg-emerald-50 px-5 py-4 text-xl font-bold text-emerald-800 shadow-sm">
+                    <div id="voucherNote" className="mt-4 rounded-2xl border border-ok bg-ok-container px-5 py-4 text-xl font-bold text-on-ok-container shadow-sm">
                       🎁 You have a free coffee{freeVouchers.length > 1 ? ` (×${freeVouchers.length})` : ""}. Tap “Use my free coffee” when you order.
                     </div>
                   )}

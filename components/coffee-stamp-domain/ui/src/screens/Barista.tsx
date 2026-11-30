@@ -41,9 +41,9 @@ function beep() {
 }
 
 const COLUMNS = [
-  { status: "queued", title: "Queued", count: "cntQueued", body: "colQueued", tone: "bg-warn text-black", edge: "border-l-warn" },
-  { status: "brewing", title: "Brewing", count: "cntBrewing", body: "colBrewing", tone: "bg-sky-300 text-black", edge: "border-l-sky-500" },
-  { status: "ready", title: "Ready for pickup", count: "cntReady", body: "colReady", tone: "bg-ok text-black", edge: "border-l-ok" },
+  { status: "queued", title: "Queued", count: "cntQueued", body: "colQueued", tone: "bg-warn-container text-on-warn-container", edge: "border-l-warn" },
+  { status: "brewing", title: "Brewing", count: "cntBrewing", body: "colBrewing", tone: "bg-info-container text-on-info-container", edge: "border-l-sky-500" },
+  { status: "ready", title: "Ready for pickup", count: "cntReady", body: "colReady", tone: "bg-ok-container text-on-ok-container", edge: "border-l-ok" },
 ] as const
 
 export default function Barista() {
@@ -230,7 +230,7 @@ function Board({ staff, shop }: { staff: ReturnType<typeof useStaff>; shop: stri
             <section key={col.status} className="rounded-3xl bg-muted/70 p-3.5 shadow-inner ring-1 ring-border">
               <h3 className="mb-3 flex items-center justify-between px-1 text-xl font-bold">
                 <span>{col.title}</span>
-                <span id={col.count} className={cn("rounded-full border-2 border-border px-3 py-0.5 text-sm font-extrabold", col.tone)}>{c[col.status]}</span>
+                <span id={col.count} className={cn("rounded-full px-3 py-0.5 text-sm font-extrabold", col.tone)}>{c[col.status]}</span>
               </h3>
               <div id={col.body} className="flex flex-col gap-3">
                 {list.length ? (
@@ -269,7 +269,7 @@ function Ticket({ o, edge, fresh, onAdvance, onApprove }: { o: Json; edge: strin
       <div className="t-top flex items-baseline justify-between gap-3">
         <span className="t-num text-3xl font-black leading-none text-primary">#{o.orderNumber}</span>
         <span className="t-count flex-1 text-[15px] font-extrabold text-muted-foreground">{plural(count, "coffee")}</span>
-        <span className={cn("t-wait whitespace-nowrap text-sm font-bold text-muted-foreground", w.slow && "slow text-amber-600")}>{w.label}</span>
+        <span className={cn("t-wait whitespace-nowrap text-sm font-bold text-muted-foreground", w.slow && "slow text-warn")}>{w.label}</span>
       </div>
       <div className="items my-3 flex flex-col gap-1.5">
         {(o.items || []).map((it: Json, i: number) => {
@@ -295,9 +295,9 @@ function Ticket({ o, edge, fresh, onAdvance, onApprove }: { o: Json; edge: strin
       <div className="chips my-2 flex flex-wrap gap-1.5">
         {o.freeCoffee && <Badge className="chip free rounded-full bg-accent text-accent-foreground">FREE COFFEE</Badge>}
         {o.discountCents > 0 && !o.freeCoffee && (
-          <Badge className="chip promo rounded-full bg-ok text-black">{o.priceCents > 0 ? `−${pct}% promo` : `−${eur(o.discountCents)}`}</Badge>
+          <Badge className="chip promo rounded-full bg-ok-container text-on-ok-container">{o.priceCents > 0 ? `−${pct}% promo` : `−${eur(o.discountCents)}`}</Badge>
         )}
-        {paid && <Badge className="paidChip rounded-full bg-ok text-black"><Check /> Paid</Badge>}
+        {paid && <Badge className="paidChip rounded-full bg-ok-container text-on-ok-container"><Check /> Paid</Badge>}
       </div>
       <div className="charge mb-3 flex items-baseline justify-between rounded-xl bg-muted px-3.5 py-2">
         <span className="text-xs font-bold uppercase tracking-wider text-muted-foreground">Charge</span>
