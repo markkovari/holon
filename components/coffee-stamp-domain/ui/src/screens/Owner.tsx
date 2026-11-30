@@ -123,6 +123,7 @@ export default function Owner() {
               key={t}
               id={`tab${t}`}
               value={t}
+              onClick={() => setTab(t)} // Radix switches on mousedown; a synthesized click (assistive tech, scripts) must too
               className="h-auto flex-none rounded-xl px-5 py-2.5 text-[15px] font-bold data-active:bg-primary data-active:text-primary-foreground data-active:shadow-md dark:data-active:bg-primary"
             >
               {t}

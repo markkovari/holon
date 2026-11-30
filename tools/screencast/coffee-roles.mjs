@@ -96,6 +96,9 @@ window.sub=(h)=>{const s=document.getElementById('sub');if(!h){s.style.opacity=0
 window.card=(h)=>{const c=document.getElementById('card');c.innerHTML=h||'';c.style.opacity=h?1:0};
 const ROLES={customer:['CUSTOMER','var(--c)','#000'],barista:['BARISTA','var(--b)','#000'],owner:['OWNER','var(--o)','#fff']};
 window.role=(r)=>{const p=document.getElementById('pill');if(!r){p.style.opacity=0;return}const [t,bg,fg]=ROLES[r];p.textContent=t;p.style.background=bg;p.style.color=fg;p.style.opacity=1};
+// The camera is the only thing that moves the world. Focusing an element inside a pane (a Radix dialog returning focus on close)
+// scrolls this page to reveal it, and a root overflow:clip does not stop that, so pin the scroll at the origin.
+addEventListener("scroll",()=>{if(scrollX||scrollY)scrollTo(0,0)},true);
 applyCam();applyCur();
 </script>`;
 
@@ -126,7 +129,12 @@ await sleep(1500);
 
 // staff are signed in already; the phone remembers Maya. DOM-level actions only: Playwright's own
 // fill/click would scroll an off-screen pane into view.
-const setValue = (loc, v) => loc.evaluate((el, v) => { el.value = v; el.dispatchEvent(new Event("input", { bubbles: true })); }, v);
+// The native setter, not `el.value =`: React keeps its own copy of a controlled input's value and ignores an input event
+// whose value it already believes.
+const setValue = (loc, v) => loc.evaluate((el, v) => {
+  Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), "value").set.call(el, v);
+  el.dispatchEvent(new Event("input", { bubbles: true }));
+}, v);
 for (const [k, who] of [["barista", BARISTA], ["owner", OWNER]]) {
   await setValue(F[at[k]].locator("#email"), who.email);
   await setValue(F[at[k]].locator("#password"), who.password);
