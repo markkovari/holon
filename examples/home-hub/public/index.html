@@ -40,6 +40,13 @@
     .theme-pill { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); }
     .theme-pill button { border: 0; width: 28px; height: 28px; padding: 0; border-radius: 999px; }
     .theme-pill button.active { background: var(--accent); color: #fff; }
+    .bat-wrap { display: inline-flex; align-items: center; gap: 3px; flex-shrink: 0; }
+    .bat { position: relative; width: 46px; height: 22px; border-radius: 6px; border: 1.5px solid var(--border); background: var(--bg); overflow: hidden; display: grid; place-items: center; }
+    .bat-fill { position: absolute; inset: 0 auto 0 0; background: #16a34a; transition: width 0.25s ease; }
+    .bat-fill.mid { background: #d97706; }
+    .bat-fill.low { background: #dc2626; }
+    .bat-txt { position: relative; z-index: 1; font-size: 0.7rem; font-weight: 800; color: #ffffff; text-shadow: 0 1px 2px rgba(0,0,0,0.75); font-variant-numeric: tabular-nums; }
+    .bat-nub { width: 3px; height: 10px; border-radius: 0 2px 2px 0; background: var(--border); }
     pre { margin: 0; font-size: 0.78rem; color: var(--muted); overflow-x: auto; }
   </style>
 </head>
@@ -105,12 +112,19 @@
         const label = isBool ? (isOn ? "ON" : "OFF") : st?.tag === "numeric" ? `${st.val}${e.unitOfMeasurement || ""}` : st?.tag === "text" ? st.val : "—";
         const volAttr = e.current?.attributes?.find((a) => a.key === "volume");
         const volPct = volAttr ? volAttr.val?.val : null;
+        const batMatch = typeof label === "string" ? label.match(/(\d{1,3})%/) : null;
+        const batPct = batMatch ? Math.max(0, Math.min(100, Number(batMatch[1]))) : null;
+        const batClass = batPct !== null ? (batPct <= 20 ? "low" : batPct <= 45 ? "mid" : "") : "";
+        const badgeHtml =
+          batPct !== null
+            ? `<span class="bat-wrap" title="${label}"><span class="bat"><span class="bat-fill ${batClass}" style="width:${batPct}%"></span><span class="bat-txt">${batPct}%</span></span><span class="bat-nub"></span></span>`
+            : `<span class="pill ${isOn ? "on" : ""}">${label}</span>`;
         const card = document.createElement("div");
         card.className = "card";
         card.innerHTML = `
           <div class="row">
             <div><strong>${e.name}</strong><div class="sub">${e.area || "Home"} · ${e.pluginId}</div></div>
-            <span class="pill ${isOn ? "on" : ""}">${label}</span>
+            ${badgeHtml}
           </div>
           ${e.domain === "light" || e.domain === "switch" ? `<button onclick="toggleEntity('${e.entityId}', ${!isOn})">${isOn ? "Turn off" : "Turn on"}</button>` : ""}
           ${volPct !== null ? `<div class="row"><span class="sub">Volume: ${volPct}%</span><input type="range" min="0" max="100" value="${volPct}" onchange="setVolume('${e.entityId}', this.value)" style="flex:1" /></div>` : ""}
