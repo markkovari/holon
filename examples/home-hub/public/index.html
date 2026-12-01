@@ -49,8 +49,7 @@
         <p class="sub">WIT-typed Wasm plugins + NATS hardware bridge</p>
       </div>
       <div class="row">
-        <button id="scanBtn">Scan Network</button>
-        <button class="primary" id="simMotionBtn">Simulate NATS Motion</button>
+        <button class="primary" id="scanBtn">Scan Network</button>
         <span class="theme-pill" role="group" aria-label="Color theme">
           <button type="button" data-theme="light">☀️</button>
           <button type="button" data-theme="system">💻</button>
@@ -94,6 +93,9 @@
       const data = await res.json();
       const root = document.getElementById("entities");
       root.innerHTML = "";
+      if (data.entities.length === 0) {
+        root.innerHTML = `<div class="card"><strong>No devices discovered yet</strong><div class="sub">Click <b>Scan Network</b> to discover HomeKit, Matter, Hue, Sonos, AirPlay, or Google Cast devices on your LAN.</div></div>`;
+      }
       for (const e of data.entities) {
         const st = e.current?.state;
         const isBool = st?.tag === "on-off";
@@ -137,21 +139,6 @@
         btn.disabled = false;
         await refresh();
       }
-    };
-
-    document.getElementById("simMotionBtn").onclick = async () => {
-      await fetch("/api/nats/simulate", {
-        method: "POST",
-        headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          subject: "home.state.binary_sensor.hallway_motion",
-          payload: {
-            meta: { pluginId: "zigbee2mqtt", sentAtMs: Date.now() },
-            state: { entityId: "binary_sensor.hallway_motion", state: { tag: "on-off", val: true }, attributes: [], updatedAtMs: Date.now() },
-          },
-        }),
-      });
-      await refresh();
     };
 
     refresh();

@@ -116,8 +116,8 @@ test("hybrid WIT + NATS hub routes discovery, state, automations, and service ca
   assert.ok(published.some((m) => m.subject === "home.cmd.zigbee2mqtt.turn_on"));
 });
 
-test("HTTP server serves dashboard UI, /api/states, and NATS simulation", async () => {
-  const srv = createServer();
+test("HTTP server serves clean dashboard UI, /api/states, and /api/scan", async () => {
+  const srv = createServer({ scanOnBoot: false });
   await new Promise((resolve) => srv.listen(0, "127.0.0.1", resolve));
   const { port } = srv.address();
   const base = `http://127.0.0.1:${port}`;
@@ -127,24 +127,13 @@ test("HTTP server serves dashboard UI, /api/states, and NATS simulation", async 
     assert.match(await html.text(), /Home Hub/);
 
     const states = await (await fetch(`${base}/api/states`)).json();
-    assert.ok(states.entities.length >= 6);
+    assert.equal(states.entities.length, 0);
 
-    const sim = await fetch(`${base}/api/nats/simulate`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        subject: "home.state.binary_sensor.hallway_motion",
-        payload: {
-          meta: { pluginId: "zigbee2mqtt", sentAtMs: Date.now() },
-          state: { entityId: "binary_sensor.hallway_motion", state: { tag: "on-off", val: true }, attributes: [], updatedAtMs: Date.now() },
-        },
-      }),
-    });
-    assert.equal(sim.status, 200);
-
-    const after = await (await fetch(`${base}/api/states`)).json();
-    const hallway = after.entities.find((e) => e.entityId === "light.hallway_ceiling");
-    assert.equal(hallway.current.state.val, true);
+    const scan = await fetch(`${base}/api/scan`, { method: "POST" });
+    assert.equal(scan.status, 200);
+    const scanJson = await scan.json();
+    assert.equal(scanJson.ok, true);
+    assert.equal(typeof scanJson.discovered, "number");
   } finally {
     await new Promise((resolve) => srv.close(resolve));
   }
