@@ -316,10 +316,10 @@ export default function Kiosk() {
                   ☕ Collect {need} stamps anywhere → Free coffee
                 </span>
                 <a
-                  href="/shops"
+                  href="/"
                   className="rounded-full border border-white/20 bg-white/10 px-3 py-0.5 text-xs font-bold text-amber-100 transition hover:bg-white/20"
                 >
-                  📍 Cafés &amp; Deals
+                  📍 All cafés &amp; deals
                 </a>
               </div>
               <h1

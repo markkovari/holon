@@ -533,7 +533,7 @@ export class PlatformDO extends DurableObject<Env> {
             discounts,
             signatureDrinks: info.signatureDrinks,
             drinkCount: info.drinkCount,
-            kioskUrl: `/t/${slug}/`,
+            kioskUrl: `/t/${slug}/kiosk`,
             menuUrl: `/menu/${slug}.html`,
           };
         }),
@@ -1023,7 +1023,7 @@ export default {
     const tMatch = url.pathname.match(/^\/t\/([a-z0-9][a-z0-9-]{0,31})(\/.*)?$/);
     if (tMatch) {
       const slug = tMatch[1];
-      const rest = tMatch[2] || "/";
+      const rest = !tMatch[2] || tMatch[2] === "/" ? "/kiosk" : tMatch[2];
       return new Response(null, {
         status: 302,
         headers: {
@@ -1071,6 +1071,7 @@ export default {
         url.pathname === "/owner" ||
         url.pathname === "/me" ||
         url.pathname === "/shops" ||
+        url.pathname === "/kiosk" ||
         /^\/m\/[^/]+$/.test(url.pathname))
     ) {
       return new Response(APP_HTML, {

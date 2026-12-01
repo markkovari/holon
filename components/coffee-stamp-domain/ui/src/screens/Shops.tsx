@@ -7,17 +7,21 @@ import {
   Compass,
   ExternalLink,
   LocateFixed,
+  LogIn,
+  LogOut,
   MapPin,
   Navigation,
   Search,
   Sparkles,
   Tag,
+  User,
   X,
 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
+import { ApiError, call, CUSTOMER_TOKEN_KEY, storedToken, type Json } from "@/lib/api"
 import { cn } from "@/lib/utils"
 
 interface ShopDiscount {
@@ -305,7 +309,7 @@ function ShopMap({
               </a>
               <a href={selectedShop.kioskUrl}>
                 <Button size="sm" className="gap-1.5">
-                  Order here
+                  Open Kiosk
                   <ExternalLink className="size-3.5" />
                 </Button>
               </a>
@@ -328,6 +332,76 @@ export default function Shops() {
   const [minOff, setMinOff] = useState<number>(0)
   const [openOnly, setOpenOnly] = useState(false)
   const [selectedSlug, setSelectedSlug] = useState<string | null>(null)
+
+  // Customer login state in top bar
+  const [token, setToken] = useState(() => storedToken.get(CUSTOMER_TOKEN_KEY))
+  const [me, setMe] = useState<Json | null>(null)
+  const [card, setCard] = useState<Json | null>(null)
+  const [authOpen, setAuthOpen] = useState(false)
+  const [authMode, setAuthMode] = useState<"login" | "register">("login")
+  const [authName, setAuthName] = useState("")
+  const [authEmail, setAuthEmail] = useState("")
+  const [authPassword, setAuthPassword] = useState("")
+  const [authBusy, setAuthBusy] = useState(false)
+  const [authErr, setAuthErr] = useState("")
+
+  const signOut = useCallback(() => {
+    storedToken.clear(CUSTOMER_TOKEN_KEY)
+    setToken("")
+    setMe(null)
+    setCard(null)
+  }, [])
+
+  const loadAccount = useCallback(
+    async (tok: string) => {
+      if (!tok) return
+      try {
+        const [m, c] = await Promise.all([
+          call("/api/me", { token: tok }),
+          call("/api/me/card", { token: tok }).catch(() => null),
+        ])
+        setMe(m)
+        setCard(c)
+      } catch (e) {
+        if (e instanceof ApiError && e.status === 401) {
+          signOut()
+        }
+      }
+    },
+    [signOut],
+  )
+
+  useEffect(() => {
+    if (token) void loadAccount(token)
+  }, [token, loadAccount])
+
+  const submitAuth = async (e: React.FormEvent) => {
+    e.preventDefault()
+    setAuthErr("")
+    setAuthBusy(true)
+    try {
+      if (authMode === "register") {
+        await call("/api/register", {
+          method: "POST",
+          body: { name: authName.trim(), email: authEmail.trim(), password: authPassword },
+        })
+        toast.success("Account created!")
+      }
+      const res = await call<{ access_token: string }>("/api/login", {
+        method: "POST",
+        body: { email: authEmail.trim(), password: authPassword },
+      })
+      storedToken.set(CUSTOMER_TOKEN_KEY, res.access_token)
+      setToken(res.access_token)
+      setAuthOpen(false)
+      setAuthPassword("")
+      toast.success("Signed in!")
+    } catch (ex) {
+      setAuthErr(ex instanceof Error ? ex.message : "Could not sign in")
+    } finally {
+      setAuthBusy(false)
+    }
+  }
 
   useEffect(() => {
     document.title = "Find a Café & Active Deals"
@@ -423,37 +497,142 @@ export default function Shops() {
   }, [shops, userCoords])
 
   const hasActiveFilters = Boolean(query.trim() || selectedDiscount || minOff > 0 || openOnly)
+  const stampsNeed = Number(card?.stampsRequired || 8)
+  const stampsHave = Math.min(Number(card?.global?.stamps ?? card?.card?.stamps ?? 0), stampsNeed)
+  const vouchersCount = Number(
+    card?.global?.vouchers ??
+      Math.max(0, Number(card?.card?.freeCoffeesEarned || 0) - Number(card?.card?.freeCoffeesRedeemed || 0)),
+  )
 
   return (
     <div className="min-h-screen bg-[#faf7f2] text-foreground">
       <header className="sticky top-0 z-[1200] border-b border-border/70 bg-background/95 backdrop-blur">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
-          <div className="flex items-center gap-2.5">
+          <a href="/" className="flex items-center gap-2.5">
             <div className="flex size-9 items-center justify-center rounded-xl bg-amber-900 text-amber-50">
               <Compass className="size-5" />
             </div>
             <div>
-              <h1 className="text-base font-bold leading-tight">Café Finder & Deals</h1>
+              <h1 className="text-base font-bold leading-tight">Café Finder &amp; Deals</h1>
               <p className="text-xs text-muted-foreground">
-                Browse locations, find the closest cup, and see where every discount works
+                Pick a coffee shop on the map to order at its kiosk
               </p>
             </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <a href="/me">
-              <Button variant="outline" size="sm" className="gap-1.5">
-                <Sparkles className="size-3.5" />
-                My Passport
+          </a>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {me ? (
+              <>
+                <a href="/me">
+                  <Button variant="outline" size="sm" className="gap-1.5 border-amber-300 bg-amber-50/70 text-amber-950 hover:bg-amber-100">
+                    <User className="size-3.5" />
+                    <span className="font-bold">{String(me.name || "Passport")}</span>
+                    <span className="rounded-full bg-amber-900 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-50">
+                      {vouchersCount > 0 ? `${vouchersCount} free` : `${stampsHave}/${stampsNeed} ★`}
+                    </span>
+                  </Button>
+                </a>
+                <Button variant="ghost" size="sm" onClick={signOut} title="Sign out" className="px-2 text-muted-foreground">
+                  <LogOut className="size-4" />
+                </Button>
+              </>
+            ) : (
+              <Button
+                type="button"
+                variant={authOpen ? "secondary" : "default"}
+                size="sm"
+                onClick={() => setAuthOpen((v) => !v)}
+                className="gap-1.5"
+              >
+                <LogIn className="size-3.5" />
+                Sign in
               </Button>
-            </a>
-            <a href="/">
-              <Button size="sm" className="gap-1.5">
+            )}
+            <a href="/kiosk">
+              <Button variant="outline" size="sm" className="gap-1.5">
                 <Coffee className="size-3.5" />
-                Order Kiosk
+                Kiosk
               </Button>
             </a>
           </div>
         </div>
+
+        {/* Collapsible top sign-in / register drawer */}
+        {authOpen && !me && (
+          <div className="border-t border-border/70 bg-white/95">
+            <div className="mx-auto max-w-5xl px-4 py-4 sm:px-6">
+              <form onSubmit={submitAuth} className="flex flex-wrap items-center gap-2.5">
+                <div className="flex rounded-lg bg-muted p-0.5 text-xs font-bold">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("login")
+                      setAuthErr("")
+                    }}
+                    className={cn(
+                      "rounded-md px-2.5 py-1.5 transition",
+                      authMode === "login" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
+                    )}
+                  >
+                    Sign in
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setAuthMode("register")
+                      setAuthErr("")
+                    }}
+                    className={cn(
+                      "rounded-md px-2.5 py-1.5 transition",
+                      authMode === "register" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
+                    )}
+                  >
+                    Create account
+                  </button>
+                </div>
+
+                {authMode === "register" && (
+                  <Input
+                    placeholder="Your name"
+                    value={authName}
+                    onChange={(e) => setAuthName(e.target.value)}
+                    required
+                    className="h-9 w-40 text-sm"
+                  />
+                )}
+                <Input
+                  type="email"
+                  placeholder="Email"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                  required
+                  className="h-9 w-52 text-sm"
+                />
+                <Input
+                  type="password"
+                  placeholder="Password"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                  required
+                  className="h-9 w-44 text-sm"
+                />
+                <Button type="submit" size="sm" disabled={authBusy} className="gap-1.5">
+                  <Sparkles className="size-3.5" />
+                  {authMode === "register" ? "Join Passport" : "Sign in"}
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setAuthOpen(false)}
+                  className="ml-auto rounded-md p-1 text-muted-foreground hover:bg-muted"
+                  aria-label="Close sign in"
+                >
+                  <X className="size-4" />
+                </button>
+              </form>
+              {authErr && <p className="mt-2 text-xs font-semibold text-destructive">{authErr}</p>}
+            </div>
+          </div>
+        )}
       </header>
 
       <main className="mx-auto max-w-5xl space-y-5 px-4 py-6 sm:px-6">
@@ -838,7 +1017,7 @@ export default function Shops() {
                     </div>
                     <a href={s.kioskUrl} onClick={(e) => e.stopPropagation()}>
                       <Button size="sm" className="gap-1.5">
-                        Order here
+                        Open Kiosk
                         <ExternalLink className="size-3.5" />
                       </Button>
                     </a>

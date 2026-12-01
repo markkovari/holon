@@ -48,6 +48,10 @@ test("coffee-stamp full e2e on Cloudflare Workers (DO SQLite)", async () => {
   assert.equal(shopsPage.status, 200);
   assert.match(shopsPage.text, /<html/i);
 
+  const kioskPage = await api("/kiosk");
+  assert.equal(kioskPage.status, 200);
+  assert.match(kioskPage.text, /<html/i);
+
   // 2. Staff bootstrap (or already bootstrapped in persistent DO), then login
   const boot = await api("/api/staff/bootstrap", {
     method: "POST",
@@ -442,6 +446,7 @@ test("shop locations, closest sorting, and discount filtering", async () => {
   assert.equal(nearDanube.status, 200, nearDanube.text);
   assert.ok(nearDanube.json.shops.length >= 4);
   assert.equal(nearDanube.json.shops[0].slug, "danube-brew");
+  assert.equal(nearDanube.json.shops[0].kioskUrl, "/t/danube-brew/kiosk");
   assert.equal(nearDanube.json.shops[0].distanceKm, 0);
   assert.ok(nearDanube.json.discounts.some((d) => d.title.includes("Cold Brew")));
 

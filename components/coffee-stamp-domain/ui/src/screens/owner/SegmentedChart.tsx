@@ -222,7 +222,7 @@ export function SegmentedChart({
               const sum = activeSeries.reduce((a, s) => a + p.values[s.key], 0)
               let acc = 0
               return (
-                <g key={`st-${p.key}`}>
+                <g key={`st-${p.key}`} className="bar">
                   {sum > 0 &&
                     activeSeries.map((s) => {
                       const raw = p.values[s.key]

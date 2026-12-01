@@ -38,7 +38,7 @@ export const ADMIN_HTML = `<!doctype html>
         <p class="sub">Each shop runs in its own isolated Durable Object with its own SQLite database.</p>
       </div>
       <div class="row">
-        <a href="/shops" target="_blank" style="text-decoration:none;"><button type="button" class="sec">Browse Cafés Map</button></a>
+        <a href="/" target="_blank" style="text-decoration:none;"><button type="button" class="sec">Browse Cafés Map</button></a>
         <button id="logoutBtn" class="sec hidden">Sign out</button>
       </div>
     </div>
@@ -156,7 +156,7 @@ export const ADMIN_HTML = `<!doctype html>
           <div class="row">
             <button type="button" class="sec" data-loc="\${s.slug}">Edit Location</button>
             <a href="/menu/\${s.slug}.html" target="_blank" style="text-decoration:none;"><button type="button" class="sec">Share Menu</button></a>
-            <button class="sec" data-open="\${s.slug}" data-path="/">Kiosk</button>
+            <button class="sec" data-open="\${s.slug}" data-path="/kiosk">Kiosk</button>
             <button class="sec" data-imp="\${s.slug}" data-path="/barista">Barista</button>
             <button class="accent" data-imp="\${s.slug}" data-path="/owner">Log in as Owner</button>
           </div>
