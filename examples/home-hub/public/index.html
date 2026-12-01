@@ -29,9 +29,11 @@
     h1 { margin: 0; font-size: 1.5rem; }
     .sub { margin: 2px 0 0; color: var(--muted); font-size: 0.9rem; }
     .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
-    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: grid; gap: 10px; }
-    .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
-    .pill { font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: grid; gap: 10px; min-width: 0; overflow: hidden; }
+    .row { display: flex; justify-content: space-between; align-items: flex-start; gap: 10px; min-width: 0; }
+    .row > div:first-child { min-width: 0; flex: 1; }
+    .card strong { overflow-wrap: anywhere; word-break: break-word; }
+    .pill { flex-shrink: 0; font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
     .pill.on { background: rgba(16, 185, 129, 0.15); color: var(--on); border-color: rgba(16, 185, 129, 0.35); }
     button { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--fg); font-weight: 600; cursor: pointer; }
     button.primary { background: var(--accent); color: #fff; border-color: transparent; }
