@@ -27,7 +27,7 @@ import {
   type PublicShopInfo,
   type ShopDiscount,
 } from "./host-shim.js";
-import { renderStaticMenuHtml, type MenuPayload } from "./menu-render.js";
+import { MENU_TEMPLATE_VERSION, renderStaticMenuHtml, type MenuPayload } from "./menu-render.js";
 import {
   shardNameForId,
   shardNameForKey,
@@ -173,7 +173,7 @@ export class CoffeeShopDO extends DurableObject<Env> {
     }
     if (request.method === "GET" && url.pathname === "/api/menu/share") {
       let file = getStaticFile(this.ctx.storage.sql, "/menu.html");
-      if (!file) {
+      if (!file || !file.body.includes(`menu-template:${MENU_TEMPLATE_VERSION}`)) {
         await this.rebuildStaticMenu(slug);
         file = getStaticFile(this.ctx.storage.sql, "/menu.html");
       }
@@ -187,7 +187,10 @@ export class CoffeeShopDO extends DurableObject<Env> {
     ) {
       const filePath = url.pathname.replace("/_internal/static", "");
       let file = getStaticFile(this.ctx.storage.sql, filePath);
-      if (!file) {
+      if (
+        !file ||
+        (filePath === "/menu.html" && !file.body.includes(`menu-template:${MENU_TEMPLATE_VERSION}`))
+      ) {
         await this.rebuildStaticMenu(slug);
         file = getStaticFile(this.ctx.storage.sql, filePath);
       }
@@ -1045,7 +1048,9 @@ export default {
       const ext = menuMatch[2] === "json" ? "json" : "html";
       const v = url.searchParams.get("v");
       const cache = (caches as unknown as { default: Cache }).default;
-      const cacheUrl = v ? `${url.origin}/menu/${slug}.${ext}?v=${encodeURIComponent(v)}` : `${url.origin}/menu/${slug}.${ext}`;
+      const cacheUrl = v
+        ? `${url.origin}/menu/${slug}.${ext}?v=${encodeURIComponent(v)}&t=${MENU_TEMPLATE_VERSION}`
+        : `${url.origin}/menu/${slug}.${ext}?t=${MENU_TEMPLATE_VERSION}`;
       const cacheReq = new Request(cacheUrl, { method: "GET" });
       const cached = await cache.match(cacheReq);
       if (cached) return cached;
@@ -1167,8 +1172,8 @@ export default {
       const cache = (caches as unknown as { default: Cache }).default;
       ctx.waitUntil(
         Promise.all([
-          cache.delete(new Request(`${url.origin}/menu/${tenant}.html`)),
-          cache.delete(new Request(`${url.origin}/menu/${tenant}.json`)),
+          cache.delete(new Request(`${url.origin}/menu/${tenant}.html?t=${MENU_TEMPLATE_VERSION}`)),
+          cache.delete(new Request(`${url.origin}/menu/${tenant}.json?t=${MENU_TEMPLATE_VERSION}`)),
         ]),
       );
     }

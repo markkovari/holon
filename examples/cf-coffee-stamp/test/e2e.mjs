@@ -274,6 +274,7 @@ test("multi-tenancy isolation and superadmin impersonation", async () => {
   assert.match(staticHtml.headers.get("cache-control") ?? "", /public/);
   assert.ok(staticHtml.text.includes(customDrink));
   assert.ok(staticHtml.text.includes("Blue Bottle Test"));
+  assert.match(staticHtml.text, /<svg[^>]*class="cup"/);
 
   const staticJson = await api(`/menu/${slug}.json`);
   assert.equal(staticJson.status, 200);

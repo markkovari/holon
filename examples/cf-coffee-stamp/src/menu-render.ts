@@ -1,3 +1,5 @@
+export const MENU_TEMPLATE_VERSION = "v2-svg";
+
 export interface MenuDrink {
   id: string;
   name: string;
@@ -23,7 +25,68 @@ function esc(s: string): string {
 }
 
 function money(cents: number): string {
-  return `$${(cents / 100).toFixed(2)}`;
+  return `€${(cents / 100).toFixed(2)}`;
+}
+
+function renderCoffeeCupSvg(drink: string): string {
+  const n = drink.toLowerCase();
+  const isIced = /iced|cold|tonic|frappe/.test(n);
+  const isMatcha = /matcha|tea|chai/.test(n);
+  const isEspresso = /espresso|cortado|macchiato|ristretto/.test(n);
+  const isFilter = /pour|filter|drip|americano/.test(n);
+
+  if (isIced) {
+    return `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" class="cup">
+      <path d="M38 6l4-2-4 18" stroke="#92400e" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+      <path d="M18 22h28l-4 34a4 4 0 0 1-4 3H26a4 4 0 0 1-4-3l-4-34Z" fill="#fde68a" stroke="#78350f" stroke-width="2.5" stroke-linejoin="round" />
+      <path d="M20 34h24l-2.5 22a3 3 0 0 1-3 2.5h-13a3 3 0 0 1-3-2.5L20 34Z" fill="#b45309" opacity="0.88" />
+      <rect x="24" y="26" width="7" height="7" rx="1.5" fill="#fff" opacity="0.85" transform="rotate(-8 24 26)" />
+      <rect x="34" y="28" width="7" height="7" rx="1.5" fill="#fff" opacity="0.85" transform="rotate(10 34 28)" />
+      <path d="M15 22h34a2 2 0 0 0 0-4H15a2 2 0 0 0 0 4Z" fill="#fff" stroke="#78350f" stroke-width="2.4" />
+    </svg>`;
+  }
+
+  if (isMatcha) {
+    return `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" class="cup">
+      <path d="M24 14c0-3 2-5 2-7M34 13c0-3 2-5 2-7" stroke="#65a30d" stroke-width="2.4" stroke-linecap="round" opacity="0.7" />
+      <path d="M14 22h30v20a14 14 0 0 1-14 14h-2a14 14 0 0 1-14-14V22Z" fill="#ecfccb" stroke="#3f6212" stroke-width="2.5" />
+      <path d="M16 25h26v16a12 12 0 0 1-12 12h-2a12 12 0 0 1-12-12V25Z" fill="#65a30d" />
+      <ellipse cx="29" cy="25" rx="13" ry="3.5" fill="#bef264" />
+      <path d="M44 26h4a6 6 0 0 1 0 12h-4" stroke="#3f6212" stroke-width="2.8" stroke-linecap="round" />
+      <ellipse cx="29" cy="57" rx="18" ry="3" fill="#d9f99d" stroke="#3f6212" stroke-width="2" />
+    </svg>`;
+  }
+
+  if (isEspresso) {
+    return `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" class="cup">
+      <path d="M25 18c0-3 2-5 2-7M35 17c0-3 2-5 2-7" stroke="#92400e" stroke-width="2.4" stroke-linecap="round" opacity="0.65" />
+      <path d="M16 26h28v15a13 13 0 0 1-13 13h-2a13 13 0 0 1-13-13V26Z" fill="#fffbeb" stroke="#451a03" stroke-width="2.5" />
+      <path d="M18 30h24v11a11 11 0 0 1-11 11h-2a11 11 0 0 1-11-11V30Z" fill="#451a03" />
+      <ellipse cx="30" cy="30" rx="12" ry="3.2" fill="#d97706" />
+      <path d="M44 30h4a5.5 5.5 0 0 1 0 11h-4" stroke="#451a03" stroke-width="2.8" stroke-linecap="round" />
+      <ellipse cx="30" cy="56" rx="19" ry="3" fill="#fef3c7" stroke="#451a03" stroke-width="2" />
+    </svg>`;
+  }
+
+  if (isFilter) {
+    return `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" class="cup">
+      <path d="M26 12c0-3 2-5 2-7M36 12c0-3 2-5 2-7" stroke="#b45309" stroke-width="2.4" stroke-linecap="round" opacity="0.65" />
+      <path d="M20 20h24l4 31a5 5 0 0 1-5 5H21a5 5 0 0 1-5-5l4-31Z" fill="#fef3c7" stroke="#78350f" stroke-width="2.5" stroke-linejoin="round" />
+      <path d="M18 35h28l2 16a4 4 0 0 1-4 4H20a4 4 0 0 1-4-4l2-16Z" fill="#92400e" />
+      <ellipse cx="32" cy="35" rx="14" ry="3" fill="#d97706" />
+      <path d="M44 25h5a6 6 0 0 1 0 12h-3" stroke="#78350f" stroke-width="2.6" stroke-linecap="round" />
+    </svg>`;
+  }
+
+  return `<svg viewBox="0 0 64 64" fill="none" aria-hidden="true" class="cup">
+    <path d="M25 13c0-3 2-5 2-7M35 12c0-3 2-5 2-7" stroke="#92400e" stroke-width="2.4" stroke-linecap="round" opacity="0.65" />
+    <path d="M14 21h30v21a14 14 0 0 1-14 14h-2a14 14 0 0 1-14-14V21Z" fill="#fff7ed" stroke="#78350f" stroke-width="2.5" />
+    <path d="M16 26h26v16a12 12 0 0 1-12 12h-2a12 12 0 0 1-12-12V26Z" fill="#b45309" />
+    <ellipse cx="29" cy="25" rx="13" ry="4" fill="#fde68a" />
+    <path d="M29 27c-2.5-1.6-4-3.2-2.2-4.3 1.1-.7 2.2.3 2.2 1.1 0-.8 1.1-1.8 2.2-1.1 1.8 1.1.3 2.7-2.2 4.3Z" fill="#fff" />
+    <path d="M44 25h4.5a6.5 6.5 0 0 1 0 13H44" stroke="#78350f" stroke-width="2.8" stroke-linecap="round" />
+    <ellipse cx="29" cy="57" rx="19" ry="3" fill="#fed7aa" stroke="#78350f" stroke-width="2" />
+  </svg>`;
 }
 
 export function renderStaticMenuHtml(
@@ -51,15 +114,18 @@ export function renderStaticMenuHtml(
             .map(
               (d) => `
             <div class="item">
-              <div class="top">
-                <span class="name">${esc(d.name)}${
-                  d.seasonal
-                    ? ` <span class="badge">🍂 Seasonal${d.until ? ` · until ${esc(d.until)}` : ""}</span>`
-                    : ""
-                }</span>
-                <span class="price">${money(d.priceCents)}</span>
+              <div class="cup-wrap">${renderCoffeeCupSvg(d.name)}</div>
+              <div class="info">
+                <div class="top">
+                  <span class="name">${esc(d.name)}${
+                    d.seasonal
+                      ? ` <span class="badge">🍂 Seasonal${d.until ? ` · until ${esc(d.until)}` : ""}</span>`
+                      : ""
+                  }</span>
+                  <span class="price">${money(d.priceCents)}</span>
+                </div>
+                ${d.description ? `<p class="desc">${esc(d.description)}</p>` : ""}
               </div>
-              ${d.description ? `<p class="desc">${esc(d.description)}</p>` : ""}
             </div>`,
             )
             .join("")}
@@ -87,6 +153,7 @@ export function renderStaticMenuHtml(
   const desc = `${menu.drinks.length} drinks available today · Open ${hours.open}:00–${hours.close}:00`;
 
   return `<!doctype html>
+<!-- menu-template:${MENU_TEMPLATE_VERSION} -->
 <html lang="en">
 <head>
   <meta charset="utf-8" />
@@ -97,35 +164,43 @@ export function renderStaticMenuHtml(
   <meta property="og:type" content="website" />
   <link rel="canonical" href="/menu/${esc(slug)}.html" />
   <style>
-    :root { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; color: #1c1917; background: #f6f3ee; }
-    body { margin: 0; padding: 28px 16px 48px; }
-    .wrap { max-width: 680px; margin: 0 auto; }
-    header { background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; padding: 24px; margin-bottom: 18px; }
-    h1 { margin: 0 0 6px; font-size: 1.7rem; letter-spacing: -0.02em; }
-    .meta { color: #78716c; font-size: 0.92rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
-    .cta { display: inline-block; background: #292524; color: #fff; text-decoration: none; padding: 9px 15px; border-radius: 999px; font-size: 0.88rem; font-weight: 600; }
-    .cat { background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; padding: 20px 24px; margin-bottom: 14px; }
-    h2 { margin: 0 0 12px; font-size: 0.85rem; text-transform: uppercase; letter-spacing: 0.08em; color: #78716c; }
-    .item { padding: 11px 0; border-top: 1px solid #f2eee8; }
+    :root { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; color: #1c1917; background: #faf7f2; }
+    * { box-sizing: border-box; }
+    body { margin: 0; padding: 24px 16px 48px; }
+    .wrap { max-width: 720px; margin: 0 auto; }
+    header { background: linear-gradient(135deg, #26140d 0%, #3c2014 55%, #57301e 100%); color: #fffbeb; border-radius: 22px; padding: 26px 24px; margin-bottom: 18px; box-shadow: 0 10px 28px rgba(38,20,13,.16); }
+    .eyebrow { display: inline-block; background: rgba(251,191,36,.18); color: #fde68a; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; margin-bottom: 10px; }
+    h1 { margin: 0 0 8px; font-size: 1.85rem; letter-spacing: -0.025em; color: #fff; }
+    .meta { color: rgba(254,243,199,.82); font-size: 0.92rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .cta { display: inline-block; background: #fff; color: #26140d; text-decoration: none; padding: 8px 15px; border-radius: 999px; font-size: 0.86rem; font-weight: 700; }
+    .cta.ghost { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.25); }
+    .cat { background: #fff; border: 1px solid #e7e5e4; border-radius: 18px; padding: 20px 22px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.03); }
+    h2 { margin: 0 0 14px; font-size: 0.8rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.09em; color: #78716c; }
+    .item { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid #f2eee8; }
     .item:first-child { border-top: 0; padding-top: 0; }
     .item:last-child { padding-bottom: 0; }
+    .cup-wrap { width: 58px; height: 58px; flex-shrink: 0; border-radius: 14px; background: #faf5ec; border: 1px solid #efe7da; display: grid; place-items: center; }
+    .cup { width: 46px; height: 46px; display: block; }
+    .info { flex: 1; min-width: 0; }
     .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-    .name { font-weight: 600; font-size: 1.02rem; }
-    .price { font-weight: 600; font-variant-numeric: tabular-nums; }
-    .desc { margin: 4px 0 0; color: #57534e; font-size: 0.9rem; }
-    .badge { font-size: 0.75rem; background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 999px; font-weight: 500; vertical-align: middle; margin-left: 6px; }
-    .extras { background: #fff; border: 1px solid #e7e5e4; border-radius: 16px; padding: 16px 24px; font-size: 0.88rem; color: #57534e; display: grid; gap: 6px; }
+    .name { font-weight: 700; font-size: 1.04rem; color: #1c1917; }
+    .price { font-weight: 800; font-size: 1rem; color: #78350f; font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .desc { margin: 4px 0 0; color: #57534e; font-size: 0.88rem; line-height: 1.4; }
+    .badge { font-size: 0.72rem; background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 999px; font-weight: 600; vertical-align: middle; margin-left: 6px; }
+    .extras { background: #fff; border: 1px solid #e7e5e4; border-radius: 18px; padding: 16px 22px; font-size: 0.88rem; color: #57534e; display: grid; gap: 6px; }
     footer { text-align: center; color: #a8a29e; font-size: 0.8rem; margin-top: 20px; }
   </style>
 </head>
 <body>
   <div class="wrap">
     <header>
+      <span class="eyebrow">Today's Menu</span>
       <h1>${esc(shopName)}</h1>
       <div class="meta">
-        <span>Today's Menu · Open ${esc(hours.open)}:00–${esc(hours.close)}:00</span>
-        <span style="display:flex;gap:8px;flex-wrap:wrap;">
-          <a class="cta" style="background:#e7e5e4;color:#1c1917;" href="/">Find Cafés</a>
+        <span>Open ${esc(hours.open)}:00–${esc(hours.close)}:00 · ${menu.drinks.length} drinks</span>
+        <span class="nav">
+          <a class="cta ghost" href="/">Find Cafés</a>
           <a class="cta" href="/me">My Passport</a>
         </span>
       </div>
