@@ -5,6 +5,7 @@ import dgram from "node:dgram";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
+import { castCommand } from "./cast.mjs";
 import { HomeHub } from "./hub.mjs";
 
 const execFileAsync = promisify(execFile);
@@ -21,8 +22,13 @@ export function createServer({ scanOnBoot = true } = {}) {
     },
   });
 
+  const castTargets = new Map();
+
   const runScan = async () => {
     const found = await scanLocalNetwork();
+    for (const [eid, target] of found.castTargets.entries()) {
+      castTargets.set(eid, target);
+    }
     const byPlugin = new Map();
     for (const e of found.entities) {
       const pid = e.pluginId ?? "lan-scanner";
@@ -82,6 +88,26 @@ export function createServer({ scanOnBoot = true } = {}) {
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const target = castTargets.get(body.entityId);
+      if (target && body.service === "volume_set") {
+        const lvl = body.params?.find((p) => p.key === "level")?.val?.val;
+        const vol = await castCommand(target.host, target.port, "set_volume", Number(lvl));
+        const pct = Math.round((vol?.level ?? Number(lvl)) * 100);
+        const next = {
+          entityId: body.entityId,
+          state: { tag: "text", val: `vol ${pct}%` },
+          attributes: [{ key: "volume", val: { tag: "int-val", val: pct } }],
+          updatedAtMs: Date.now(),
+        };
+        hub.handleNatsMessage(`home.state.${body.entityId}`, {
+          meta: { pluginId: "mdns-scanner", sentAtMs: Date.now() },
+          state: next,
+        });
+        eventLog.unshift({ ts: Date.now(), subject: `home.cmd.cast.volume_set`, payload: { entityId: body.entityId, level: pct } });
+        res.writeHead(200, { "content-type": "application/json" });
+        res.end(JSON.stringify({ ok: true, state: next }));
+        return;
+      }
       const next = await hub.callService(body);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, state: next }));
@@ -116,6 +142,23 @@ async function browseMdns(serviceType, domainHint, timeoutMs = 1200) {
     return results;
   } catch {
     return [];
+  }
+}
+
+async function lookupMdns(name, serviceType, timeoutMs = 1200) {
+  try {
+    const { stdout } = await execFileAsync("dns-sd", ["-L", name, serviceType, "local."], {
+      timeout: timeoutMs,
+      killSignal: "SIGTERM",
+    }).catch((err) => ({ stdout: err.stdout ?? "" }));
+    const text = String(stdout);
+    const hostMatch = text.match(/can be reached at\s+([^\s:]+):(\d+)/);
+    const fnMatch = text.match(/\bfn=([^\n]+)/);
+    const friendly = fnMatch ? fnMatch[1].replace(/\\ /g, " ").trim().split(/\s+(?:ca|st|bs|nf|rs)=/)[0] : null;
+    if (!hostMatch) return null;
+    return { host: hostMatch[1].replace(/\.$/, ""), port: Number(hostMatch[2]), friendly };
+  } catch {
+    return null;
   }
 }
 
@@ -246,24 +289,43 @@ async function scanLocalNetwork() {
 
   const entities = [];
   const states = [];
+  const castTargets = new Map();
   const now = Date.now();
   const toSlug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 36) || "device";
 
   for (const d of devices) {
     const entityId = `${d.domain}.${toSlug(d.name)}`;
+    let displayName = `${d.name} (${d.label})`;
+    let stateVal = "online";
+    const attrs = [];
+
+    if (d.serviceType === "_googlecast._tcp") {
+      const info = await lookupMdns(d.name, d.serviceType);
+      if (info) {
+        if (info.friendly) displayName = `${info.friendly} (Google Cast)`;
+        castTargets.set(entityId, { host: info.host, port: info.port });
+        const vol = await castCommand(info.host, info.port, "status").catch(() => null);
+        if (vol && typeof vol.level === "number") {
+          const pct = Math.round(vol.level * 100);
+          stateVal = `vol ${pct}%`;
+          attrs.push({ key: "volume", val: { tag: "int-val", val: pct } });
+        }
+      }
+    }
+
     entities.push({
       pluginId: "mdns-scanner",
       entityId,
       domain: d.domain,
-      name: `${d.name} (${d.label})`,
+      name: displayName,
       area: "LAN / mDNS",
-      supportedFeatures: [],
+      supportedFeatures: attrs.length ? ["volume_set"] : [],
     });
     states.push({
       pluginId: "mdns-scanner",
       entityId,
-      state: { tag: "text", val: "online" },
-      attributes: [],
+      state: { tag: "text", val: stateVal },
+      attributes: attrs,
       updatedAtMs: now,
     });
   }
@@ -310,6 +372,7 @@ async function scanLocalNetwork() {
     devices,
     entities,
     states,
+    castTargets,
     sources: {
       mdnsServicesChecked: mdnsTypes.length,
       mdnsFound: devices.length,

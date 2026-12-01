@@ -103,6 +103,8 @@
         const isBool = st?.tag === "on-off";
         const isOn = isBool && st.val;
         const label = isBool ? (isOn ? "ON" : "OFF") : st?.tag === "numeric" ? `${st.val}${e.unitOfMeasurement || ""}` : st?.tag === "text" ? st.val : "—";
+        const volAttr = e.current?.attributes?.find((a) => a.key === "volume");
+        const volPct = volAttr ? volAttr.val?.val : null;
         const card = document.createElement("div");
         card.className = "card";
         card.innerHTML = `
@@ -111,6 +113,7 @@
             <span class="pill ${isOn ? "on" : ""}">${label}</span>
           </div>
           ${e.domain === "light" || e.domain === "switch" ? `<button onclick="toggleEntity('${e.entityId}', ${!isOn})">${isOn ? "Turn off" : "Turn on"}</button>` : ""}
+          ${volPct !== null ? `<div class="row"><span class="sub">Volume: ${volPct}%</span><input type="range" min="0" max="100" value="${volPct}" onchange="setVolume('${e.entityId}', this.value)" style="flex:1" /></div>` : ""}
         `;
         root.appendChild(card);
       }
@@ -123,6 +126,19 @@
         method: "POST",
         headers: { "content-type": "application/json" },
         body: JSON.stringify({ entityId, service: on ? "turn_on" : "turn_off", params: [] }),
+      });
+      await refresh();
+    };
+
+    window.setVolume = async (entityId, pct) => {
+      await fetch("/api/services", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entityId,
+          service: "volume_set",
+          params: [{ key: "level", val: { tag: "float-val", val: Number(pct) / 100 } }],
+        }),
       });
       await refresh();
     };
