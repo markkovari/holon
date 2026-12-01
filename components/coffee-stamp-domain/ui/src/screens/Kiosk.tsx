@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { call, ApiError, type Json } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { addUnit, bump, coffees, dropGone, editActive, first, remove, totals as calcTotals, usualPicks } from "./kiosk/cart"
+import { addUnit, bump, coffees, dropGone, editLine, first, remove, totals as calcTotals, usualPicks } from "./kiosk/cart"
 import ConfirmScreen from "./kiosk/ConfirmScreen"
 import InboxSheet from "./kiosk/InboxSheet"
 import MenuColumn from "./kiosk/MenuColumn"
@@ -235,15 +235,15 @@ export default function Kiosk() {
     setCart(r)
   }
   const onDrink = (name: string) => menu && apply(addUnit(cart, menu, name))
-  const onSize = (size: string) =>
+  const onSize = (i: number, size: string) =>
     apply(
-      editActive(cart, (n) => {
+      editLine(cart, i, (n) => {
         n.size = size
       }),
     )
-  const onMod = (m: string) =>
+  const onMod = (i: number, m: string) =>
     apply(
-      editActive(cart, (n) => {
+      editLine(cart, i, (n) => {
         n.mods = n.mods.includes(m) ? n.mods.filter((x) => x !== m) : [...n.mods, m]
       }),
     )
@@ -294,52 +294,79 @@ export default function Kiosk() {
 
   return (
     <div className="wrap mx-auto max-w-[1840px] px-4 pt-4 pb-10 select-none lg:px-10 lg:pt-7">
-      <header className="mb-6 flex items-center gap-4">
-        <div id="brand" className="flex flex-1 items-center gap-4 text-3xl font-extrabold tracking-tight lg:text-4xl">
-          <span className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-md" aria-hidden="true">
-            <Coffee className="size-7" />
-          </span>
-          <div>
-            <span id="shopName">{shopName}</span>
-            <small className="block text-base font-medium tracking-normal text-muted-foreground lg:text-lg">Tap a drink. That's it.</small>
-          </div>
-        </div>
-        {idleNote && (
-          <span id="idleNote" role="status" className="text-lg font-semibold text-amber-700">
-            {idleNote}
-          </span>
-        )}
-        {signedIn && (
-          <Button
-            id="inboxBtn"
-            variant="outline"
-            aria-label="Open your messages"
-            onClick={() => setInbox(true)}
-            className="hbtn relative h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
-          >
-            <Bell className="size-5" /> Messages
-            {unread > 0 && (
-              <span
-                id="inboxBadge"
-                aria-label="unread"
-                className="absolute -top-2 -right-1 grid h-8 min-w-8 place-items-center rounded-full bg-primary px-2 text-base font-extrabold text-primary-foreground shadow-md"
+      <header className="relative mb-7 overflow-hidden rounded-[2rem] bg-gradient-to-r from-[#26140d] via-[#3c2014] to-[#57301e] px-7 py-6 text-amber-50 shadow-xl lg:px-10 lg:py-8">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -right-24 size-80 rounded-full bg-amber-400/15 blur-3xl"
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-6">
+          <div id="brand" className="flex min-w-0 flex-1 items-center gap-5">
+            <span
+              className="grid size-20 shrink-0 place-items-center rounded-3xl border border-amber-200/25 bg-amber-400/15 text-amber-200 shadow-inner"
+              aria-hidden="true"
+            >
+              <Coffee className="size-10" />
+            </span>
+            <div className="min-w-0">
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-amber-400/20 px-3 py-0.5 text-xs font-extrabold tracking-widest text-amber-200 uppercase">
+                  Freshly brewed to order
+                </span>
+                <span className="rounded-full bg-white/10 px-3 py-0.5 text-xs font-bold text-amber-100/90">
+                  ☕ Collect {need} stamps anywhere → Free coffee
+                </span>
+              </div>
+              <h1
+                id="shopName"
+                className="truncate text-4xl leading-none font-black tracking-tight text-white lg:text-6xl"
               >
-                {unread}
+                {shopName}
+              </h1>
+              <p className="mt-1.5 text-base font-medium text-amber-100/80 lg:text-lg">
+                Tap a coffee below to customize size &amp; extras right in your order.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            {idleNote && (
+              <span id="idleNote" role="status" className="rounded-full bg-amber-400/20 px-4 py-2 text-base font-bold text-amber-200">
+                {idleNote}
               </span>
             )}
-          </Button>
-        )}
-        {signedIn && (
-          <Button
-            id="signOutBtn"
-            variant="outline"
-            aria-label="Sign out"
-            onClick={() => signOut(false)}
-            className="hbtn h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
-          >
-            <LogOut className="size-5" /> Sign out
-          </Button>
-        )}
+            {signedIn && (
+              <Button
+                id="inboxBtn"
+                variant="outline"
+                aria-label="Open your messages"
+                onClick={() => setInbox(true)}
+                className="hbtn relative h-15 rounded-full border-white/25 bg-white/12 px-6 text-lg font-bold text-white shadow-md backdrop-blur hover:bg-white/20 hover:text-white"
+              >
+                <Bell className="size-5" /> Messages
+                {unread > 0 && (
+                  <span
+                    id="inboxBadge"
+                    aria-label="unread"
+                    className="absolute -top-2 -right-1 grid h-7 min-w-7 place-items-center rounded-full bg-amber-400 px-2 text-sm font-black text-stone-950 shadow-md"
+                  >
+                    {unread}
+                  </span>
+                )}
+              </Button>
+            )}
+            {signedIn && (
+              <Button
+                id="signOutBtn"
+                variant="outline"
+                aria-label="Sign out"
+                onClick={() => signOut(false)}
+                className="hbtn h-15 rounded-full border-white/25 bg-white/12 px-6 text-lg font-bold text-white shadow-md backdrop-blur hover:bg-white/20 hover:text-white"
+              >
+                <LogOut className="size-5" /> Sign out
+              </Button>
+            )}
+          </div>
+        </div>
       </header>
 
       <main className="grid items-start gap-9 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
@@ -348,8 +375,6 @@ export default function Kiosk() {
           cart={cart}
           usual={usual}
           onDrink={onDrink}
-          onSize={onSize}
-          onMod={onMod}
           onUsual={onUsual}
           menuError={menuError}
           onRetry={() => void loadMenu()}
@@ -454,6 +479,8 @@ export default function Kiosk() {
             onSelect={(i) => setCart((c) => ({ ...c, active: i }))}
             onBump={(i, by) => apply(bump(cart, i, by))}
             onRemove={(i) => setCart(remove(cart, i))}
+            onSize={onSize}
+            onMod={onMod}
             onOffer={(id) => {
               const on = promo === id
               setPromo(on ? null : id)

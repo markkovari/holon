@@ -25,6 +25,8 @@ export default function OrderPanel({
   onSelect,
   onBump,
   onRemove,
+  onSize,
+  onMod,
   onOffer,
   onFree,
   onOrder,
@@ -45,6 +47,8 @@ export default function OrderPanel({
   onSelect: (i: number) => void
   onBump: (i: number, by: 1 | -1) => void
   onRemove: (i: number) => void
+  onSize: (i: number, size: string) => void
+  onMod: (i: number, mod: string) => void
   onOffer: (id: string) => void
   onFree: () => void
   onOrder: () => void
@@ -71,7 +75,7 @@ export default function OrderPanel({
       </div>
 
       {cart.lines.length > 0 && menu && (
-        <div id="cartLines" role="list" aria-label="Your order" className="grid max-h-[34vh] gap-2.5 overflow-auto p-1">
+        <div id="cartLines" role="list" aria-label="Your order" className="grid max-h-[46vh] gap-3 overflow-auto p-1">
           {cart.lines.map((l, i) => (
             <div
               key={i}
@@ -81,28 +85,83 @@ export default function OrderPanel({
               onClick={(e) => {
                 if (!(e.target as HTMLElement).closest("button")) onSelect(i)
               }}
-              className="line grid cursor-pointer grid-cols-1 items-center gap-3 rounded-2xl border-2 border-transparent bg-secondary py-3 pr-3 pl-4 shadow-sm transition-shadow aria-[current=true]:border-primary aria-[current=true]:bg-card aria-[current=true]:shadow-md sm:grid-cols-[auto_minmax(0,1fr)_auto]"
+              className="line flex cursor-pointer flex-col gap-3 rounded-2xl border-2 border-border/70 bg-secondary/45 p-4 shadow-sm transition-shadow aria-[current=true]:border-primary aria-[current=true]:bg-card aria-[current=true]:shadow-md"
             >
-              <CoffeeCup drink={l.drink} className="size-12" />
-              <div>
-                <b className="block text-xl leading-tight">{l.drink}</b>
-                <small className="block text-base font-medium text-muted-foreground">
-                  {[l.size, ...l.mods].join(" · ")} · {eur(unitPrice(menu, l))}
-                </small>
+              <div className="flex items-center gap-3">
+                <CoffeeCup drink={l.drink} className="size-13" />
+                <div className="min-w-0 flex-1">
+                  <b className="block text-2xl leading-tight font-black tracking-tight">{l.drink}</b>
+                  <span className="text-base font-extrabold text-primary tabular-nums">{eur(unitPrice(menu, l))}</span>
+                </div>
+                <div className="qty flex items-center gap-1.5">
+                  <Button type="button" variant="outline" aria-label={`One fewer ${l.drink}`} onClick={() => onBump(i, -1)} className="qtyMinus size-12 rounded-full shadow-sm">
+                    <Minus className="size-5" />
+                  </Button>
+                  <output aria-live="polite" className="min-w-8 text-center text-2xl font-extrabold">
+                    {l.qty}
+                  </output>
+                  <Button type="button" variant="outline" aria-label={`One more ${l.drink}`} onClick={() => onBump(i, 1)} className="qtyPlus size-12 rounded-full shadow-sm">
+                    <Plus className="size-5" />
+                  </Button>
+                  <Button type="button" variant="ghost" aria-label={`Remove ${l.drink}`} onClick={() => onRemove(i)} className="removeLine size-10 rounded-full text-muted-foreground">
+                    <X className="size-5" />
+                  </Button>
+                </div>
               </div>
-              <div className="qty flex items-center justify-end gap-2">
-                <Button type="button" variant="outline" aria-label={`One fewer ${l.drink}`} onClick={() => onBump(i, -1)} className="qtyMinus size-14 rounded-full shadow-sm">
-                  <Minus className="size-6" />
-                </Button>
-                <output aria-live="polite" className="min-w-9 text-center text-3xl font-extrabold">
-                  {l.qty}
-                </output>
-                <Button type="button" variant="outline" aria-label={`One more ${l.drink}`} onClick={() => onBump(i, 1)} className="qtyPlus size-14 rounded-full shadow-sm">
-                  <Plus className="size-6" />
-                </Button>
-                <Button type="button" variant="ghost" aria-label={`Remove ${l.drink}`} onClick={() => onRemove(i)} className="removeLine ml-1 size-11 rounded-full text-muted-foreground">
-                  <X className="size-5" />
-                </Button>
+
+              <div className="flex flex-col gap-2 border-t border-border/60 pt-2.5">
+                {menu.sizes.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Size for ${l.drink}`}>
+                    <span className="mr-1 text-[11px] font-extrabold tracking-wider text-muted-foreground uppercase">Size</span>
+                    {menu.sizes.map((s) => {
+                      const on = l.size === s.name
+                      return (
+                        <button
+                          key={s.name}
+                          type="button"
+                          data-size={s.name}
+                          aria-pressed={on}
+                          onClick={() => onSize(i, s.name)}
+                          className={cn(
+                            "seg size min-h-[42px] rounded-xl border-2 px-3.5 py-1.5 text-sm font-bold transition-all",
+                            on
+                              ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                              : "border-border bg-card text-foreground hover:border-primary/50",
+                          )}
+                        >
+                          {s.name}
+                          {s.extraCents > 0 && <small className="ml-1 text-xs font-medium opacity-75">+{eur(s.extraCents)}</small>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
+                {menu.mods.length > 0 && (
+                  <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`Extras for ${l.drink}`}>
+                    <span className="mr-1 text-[11px] font-extrabold tracking-wider text-muted-foreground uppercase">Extras</span>
+                    {menu.mods.map((m) => {
+                      const on = l.mods.includes(m.name)
+                      return (
+                        <button
+                          key={m.name}
+                          type="button"
+                          data-mod={m.name}
+                          aria-pressed={on}
+                          onClick={() => onMod(i, m.name)}
+                          className={cn(
+                            "mod min-h-[42px] rounded-xl border-2 px-3.5 py-1.5 text-sm font-bold transition-all",
+                            on
+                              ? "border-primary bg-primary text-primary-foreground shadow-sm"
+                              : "border-border bg-card text-foreground hover:border-primary/50",
+                          )}
+                        >
+                          {m.name}
+                          {m.extraCents > 0 && <small className="ml-1 text-xs font-medium opacity-75">+{eur(m.extraCents)}</small>}
+                        </button>
+                      )
+                    })}
+                  </div>
+                )}
               </div>
             </div>
           ))}

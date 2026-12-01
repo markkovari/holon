@@ -5,17 +5,11 @@ import { activeLine, shortDate, unitPrice } from "./cart"
 import { CoffeeCup } from "./CoffeeCup"
 import type { CartState, Line, Menu } from "./types"
 
-const pill = "min-h-[68px] rounded-2xl border-2 bg-card px-6 text-xl font-bold whitespace-nowrap shadow-sm transition-all"
-const pillOn = "border-primary bg-primary text-primary-foreground shadow-md"
-const pillOff = "border-border hover:border-primary/50 hover:shadow-md"
-
 export default function MenuColumn({
   menu,
   cart,
   usual,
   onDrink,
-  onSize,
-  onMod,
   onUsual,
   menuError,
   onRetry,
@@ -24,8 +18,6 @@ export default function MenuColumn({
   cart: CartState
   usual: { items: Line[] }[]
   onDrink: (name: string) => void
-  onSize: (name: string) => void
-  onMod: (name: string) => void
   onUsual: (i: number) => void
   menuError: boolean
   onRetry: () => void
@@ -75,14 +67,14 @@ export default function MenuColumn({
       )}
 
       <section aria-labelledby="h-drink" className="menuSec flex min-h-0 flex-1 flex-col">
-        <h2 id="h-drink" className="mb-2 text-lg font-bold tracking-widest text-primary uppercase">
-          1 · Pick your drink
+        <h2 id="h-drink" className="mb-2.5 text-sm font-extrabold tracking-widest text-muted-foreground uppercase">
+          Pick your coffee
         </h2>
         <div
           id="menu"
           role="group"
           aria-label="Drinks"
-          className="grid min-h-[260px] flex-1 content-start gap-x-6 gap-y-5 overflow-y-auto overscroll-contain p-1.5 pr-3 [grid-template-columns:repeat(auto-fill,minmax(300px,1fr))]"
+          className="grid min-h-[300px] flex-1 content-start gap-x-6 gap-y-5 overflow-y-auto overscroll-contain p-1.5 pr-3 [grid-template-columns:repeat(auto-fill,minmax(320px,1fr))]"
         >
           {menuError && !menu && (
             <p className="sub text-xl text-muted-foreground">
@@ -94,8 +86,8 @@ export default function MenuColumn({
           )}
           {[...cats].map(([cat, drinks]) => (
             <div key={cat} className="cat">
-              <h3 className="catName mb-2 text-base font-bold tracking-widest text-muted-foreground uppercase">{cat}</h3>
-              <div className="catGrid grid gap-3">
+              <h3 className="catName mb-2 text-xs font-extrabold tracking-widest text-muted-foreground uppercase">{cat}</h3>
+              <div className="catGrid grid gap-3.5">
                 {[...drinks]
                   .sort((a, b) => Number(!!b.seasonal) - Number(!!a.seasonal))
                   .map((d) => (
@@ -106,22 +98,24 @@ export default function MenuColumn({
                       aria-pressed={!!act && act.drink === d.name}
                       onClick={() => onDrink(d.name)}
                       className={cn(
-                        "drink lift flex min-h-[136px] items-center gap-4 rounded-3xl border-2 bg-card px-5 py-4 text-left shadow-md",
+                        "drink lift flex min-h-[144px] items-center gap-4 rounded-3xl border-2 bg-card px-5 py-5 text-left shadow-md",
                         "aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:shadow-lg",
                       )}
                     >
                       <CoffeeCup drink={d.name} className="size-16" />
-                      <div className="flex min-w-0 flex-1 flex-col gap-1">
-                        <b className="text-2xl leading-tight [overflow-wrap:anywhere]">{d.name}</b>
+                      <div className="flex min-w-0 flex-1 flex-col gap-1.5">
+                        <b className="text-[1.75rem] leading-[1.1] font-black tracking-tight text-foreground [overflow-wrap:anywhere]">
+                          {d.name}
+                        </b>
                         {d.description && (
-                          <em className="desc line-clamp-2 text-base leading-snug font-normal text-muted-foreground not-italic">
+                          <em className="desc line-clamp-2 text-sm leading-snug font-normal text-muted-foreground not-italic">
                             {d.description}
                           </em>
                         )}
                         <span className="foot mt-1 flex flex-wrap items-center justify-between gap-2">
-                          <span className="price text-2xl font-black text-primary">{eur(d.priceCents)}</span>
+                          <span className="price text-xl font-extrabold text-primary tabular-nums">{eur(d.priceCents)}</span>
                           {d.seasonal && (
-                            <Badge className="badge h-auto rounded-full border border-amber-600/40 bg-amber-100 px-2.5 py-0.5 text-sm font-bold text-amber-900">
+                            <Badge className="badge h-auto rounded-full border border-amber-600/40 bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
                               🍂 Seasonal{d.until ? ` · until ${shortDate(d.until)}` : ""}
                             </Badge>
                           )}
@@ -134,52 +128,6 @@ export default function MenuColumn({
           ))}
         </div>
       </section>
-
-      <div className="optrow flex flex-none flex-wrap gap-x-8 gap-y-3">
-        <section aria-labelledby="h-size">
-          <h2 id="h-size" className="mb-2 text-lg font-bold tracking-widest text-primary uppercase">
-            2 · Size
-          </h2>
-          <div id="sizes" role="group" aria-label="Size" aria-disabled={!act} className={cn("row flex flex-wrap gap-2.5", !act && "opacity-45")}>
-            {menu?.sizes.map((s) => (
-              <button
-                key={s.name}
-                type="button"
-                data-size={s.name}
-                aria-pressed={!!act && act.size === s.name}
-                onClick={() => onSize(s.name)}
-                className={cn("seg size", pill, act?.size === s.name ? pillOn : pillOff)}
-              >
-                {s.name}
-                {s.extraCents > 0 && <small className="ml-2 text-base font-medium opacity-70">+{eur(s.extraCents)}</small>}
-              </button>
-            ))}
-          </div>
-        </section>
-        <section aria-labelledby="h-mods">
-          <h2 id="h-mods" className="mb-2 text-lg font-bold tracking-widest text-primary uppercase">
-            3 · Make it yours
-          </h2>
-          <div id="mods" role="group" aria-label="Extras" aria-disabled={!act} className={cn("row flex flex-wrap gap-2.5", !act && "opacity-45")}>
-            {menu?.mods.map((m) => {
-              const on = !!act && act.mods.includes(m.name)
-              return (
-                <button
-                  key={m.name}
-                  type="button"
-                  data-mod={m.name}
-                  aria-pressed={on}
-                  onClick={() => onMod(m.name)}
-                  className={cn("mod", pill, on ? pillOn : pillOff)}
-                >
-                  {m.name}
-                  <small className="ml-2 text-base font-medium opacity-70">+{eur(m.extraCents)}</small>
-                </button>
-              )
-            })}
-          </div>
-        </section>
-      </div>
     </div>
   )
 }

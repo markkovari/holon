@@ -39,7 +39,12 @@ export function addUnit(s: CartState, menu: Menu, drink: string): Result {
   return { lines, active: lines.length - 1 }
 }
 
-// Size and extras change ONE coffee: the active line splits a unit off when it holds several.
+// Size and extras change ONE coffee: the target line splits a unit off when it holds several.
+export function editLine(s: CartState, index: number, change: (l: Line) => void): Result {
+  if (!s.lines[index]) return "empty"
+  return editActive({ ...s, active: index }, change)
+}
+
 export function editActive(s: CartState, change: (l: Line) => void): Result {
   const l = activeLine(s)
   if (!l) return "empty"
