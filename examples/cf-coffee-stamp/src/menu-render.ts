@@ -124,6 +124,7 @@ export function renderStaticMenuHtml(
       <div class="meta">
         <span>Today's Menu · Open ${esc(hours.open)}:00–${esc(hours.close)}:00</span>
         <span style="display:flex;gap:8px;flex-wrap:wrap;">
+          <a class="cta" style="background:#e7e5e4;color:#1c1917;" href="/shops">Find Cafés</a>
           <a class="cta" style="background:#e7e5e4;color:#1c1917;" href="/me">My Passport</a>
           <a class="cta" href="/t/${esc(slug)}">Order at Kiosk →</a>
         </span>

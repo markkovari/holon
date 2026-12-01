@@ -315,6 +315,12 @@ export default function Kiosk() {
                 <span className="rounded-full bg-white/10 px-3 py-0.5 text-xs font-bold text-amber-100/90">
                   ☕ Collect {need} stamps anywhere → Free coffee
                 </span>
+                <a
+                  href="/shops"
+                  className="rounded-full border border-white/20 bg-white/10 px-3 py-0.5 text-xs font-bold text-amber-100 transition hover:bg-white/20"
+                >
+                  📍 Cafés &amp; Deals
+                </a>
               </div>
               <h1
                 id="shopName"

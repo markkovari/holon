@@ -44,6 +44,10 @@ test("coffee-stamp full e2e on Cloudflare Workers (DO SQLite)", async () => {
   assert.equal(mePage.status, 200);
   assert.match(mePage.text, /<html/i);
 
+  const shopsPage = await api("/shops");
+  assert.equal(shopsPage.status, 200);
+  assert.match(shopsPage.text, /<html/i);
+
   // 2. Staff bootstrap (or already bootstrapped in persistent DO), then login
   const boot = await api("/api/staff/bootstrap", {
     method: "POST",
@@ -420,4 +424,79 @@ test("cross-shop user profile, global+local stamps, and global+local promos", as
   assert.equal(overview.status, 200, overview.text);
   assert.ok(overview.json.totals.memberOrders >= 2);
   assert.ok(overview.json.totals.memberRevenueCents > 0);
+});
+
+test("shop locations, closest sorting, and discount filtering", async () => {
+  const ts = Date.now();
+  const slug = `loc-cafe-${ts}`;
+
+  const saLogin = await api("/admin/api/login", {
+    method: "POST",
+    body: { email: "superadmin@coffee.local", password: "superadmin-dev-password" },
+  });
+  assert.equal(saLogin.status, 200);
+  const saToken = saLogin.json.token;
+
+  // 1. Seeded Budapest cafés sorted by closest to Danube Brew Bar (47.4812, 19.0518)
+  const nearDanube = await api("/api/shops?lat=47.4812&lng=19.0518&sort=closest");
+  assert.equal(nearDanube.status, 200, nearDanube.text);
+  assert.ok(nearDanube.json.shops.length >= 4);
+  assert.equal(nearDanube.json.shops[0].slug, "danube-brew");
+  assert.equal(nearDanube.json.shops[0].distanceKm, 0);
+  assert.ok(nearDanube.json.discounts.some((d) => d.title.includes("Cold Brew")));
+
+  // 2. Filtering by a specific discount finds only shops offering it
+  const byDiscount = await api("/api/shops?discount=Matcha");
+  assert.equal(byDiscount.status, 200);
+  assert.ok(byDiscount.json.shops.some((s) => s.slug === "kazinczy-cup"));
+  assert.ok(!byDiscount.json.shops.some((s) => s.slug === "danube-brew"));
+
+  // 3. Superadmin creates a shop with custom coordinates + local promo, then updates location
+  const created = await api("/admin/api/shops", {
+    method: "POST",
+    token: saToken,
+    body: {
+      slug,
+      name: "Parliament Espresso",
+      stampsRequired: 7,
+      address: "Kossuth tér 5",
+      neighborhood: "Lipótváros",
+      city: "Budapest",
+      lat: 47.5071,
+      lng: 19.0457,
+      tagline: "Square-side espresso bar",
+    },
+  });
+  assert.equal(created.status, 201, created.text);
+
+  const imp = await api(`/admin/api/shops/${slug}/impersonate`, { method: "POST", token: saToken });
+  const localPromo = await api("/api/promos", {
+    method: "POST",
+    tenant: slug,
+    token: imp.json.token,
+    body: { title: `River Sunset ${ts}`, percentOff: 30, validDays: 7 },
+  });
+  assert.equal(localPromo.status, 201);
+  const sent = await api(`/api/promos/${localPromo.json.promo.id}/send`, {
+    method: "POST",
+    tenant: slug,
+    token: imp.json.token,
+  });
+  assert.equal(sent.status, 200);
+
+  const foundByDeal = await api(`/api/shops?discount=${encodeURIComponent(`River Sunset ${ts}`)}&lat=47.5071&lng=19.0457`);
+  assert.equal(foundByDeal.status, 200);
+  assert.equal(foundByDeal.json.shops.length, 1);
+  assert.equal(foundByDeal.json.shops[0].slug, slug);
+  assert.equal(foundByDeal.json.shops[0].location.address, "Kossuth tér 5");
+  assert.equal(foundByDeal.json.shops[0].distanceKm, 0);
+  assert.equal(foundByDeal.json.shops[0].maxDiscountPercent, 30);
+
+  const patched = await api(`/admin/api/shops/${slug}`, {
+    method: "PATCH",
+    token: saToken,
+    body: { address: "Vértanúk tere 1", lat: 47.505, lng: 19.048 },
+  });
+  assert.equal(patched.status, 200, patched.text);
+  assert.equal(patched.json.shop.config.address, "Vértanúk tere 1");
 });

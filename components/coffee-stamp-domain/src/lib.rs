@@ -188,9 +188,10 @@ impl Guest for Component {
             };
         }
         match (&method, seg.as_slice()) {
-            (Method::Get, [""] | ["index.html" | "barista" | "owner" | "me"] | ["m", _]) => {
-                respond(200, "text/html; charset=utf-8", APP_HTML)
-            }
+            (
+                Method::Get,
+                [""] | ["index.html" | "barista" | "owner" | "me" | "shops"] | ["m", _],
+            ) => respond(200, "text/html; charset=utf-8", APP_HTML),
             (Method::Get, ["health"]) => respond(
                 200,
                 "application/json",

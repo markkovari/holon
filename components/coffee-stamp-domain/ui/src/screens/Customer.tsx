@@ -206,9 +206,15 @@ export default function Customer() {
             </Button>
           </form>
 
-          <a href="/" className="text-center text-sm font-semibold text-muted-foreground hover:text-foreground">
-            ← Back to Kiosk
-          </a>
+          <div className="flex items-center justify-center gap-4 text-sm font-semibold text-muted-foreground">
+            <a href="/" className="hover:text-foreground">
+              ← Back to Kiosk
+            </a>
+            <span>·</span>
+            <a href="/shops" className="hover:text-foreground">
+              Browse Cafés &amp; Deals →
+            </a>
+          </div>
         </Card>
       </div>
     )
@@ -235,7 +241,10 @@ export default function Customer() {
             </h1>
             <p className="mt-1 text-sm text-amber-100/75">{String(me.email || "")}</p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button asChild variant="outline" className="rounded-full border-white/25 bg-white/12 text-white hover:bg-white/20 hover:text-white">
+              <a href="/shops">Cafés &amp; Deals</a>
+            </Button>
             <Button asChild variant="outline" className="rounded-full border-white/25 bg-white/12 text-white hover:bg-white/20 hover:text-white">
               <a href="/">Order Coffee</a>
             </Button>

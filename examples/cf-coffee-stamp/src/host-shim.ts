@@ -385,6 +385,98 @@ export function getShopConfig(sql: SqlStorage): Record<string, string> {
   return out;
 }
 
+export interface ShopDiscount {
+  id: string;
+  title: string;
+  percentOff: number;
+  expiresAt: number;
+  scope: "local" | "global";
+}
+
+export interface PublicShopInfo {
+  activePromos: ShopDiscount[];
+  signatureDrinks: string[];
+  drinkCount: number;
+}
+
+const DEFAULT_SIGNATURE_DRINKS = ["Oat Flat White", "Double Espresso", "Cold Brew"];
+
+export function getPublicShopInfo(sql: SqlStorage): PublicShopInfo {
+  const now = Number(nowSecs());
+  const promoRows = sql.exec(`SELECT data FROM records WHERE collection = 'promos'`).toArray();
+  const activePromos: ShopDiscount[] = [];
+  for (const r of promoRows) {
+    try {
+      const p = JSON.parse(String(r.data)) as {
+        id?: string;
+        title?: string;
+        percentOff?: number;
+        expiresAt?: number;
+        sentAt?: number | null;
+        ended?: boolean;
+      };
+      if (!p.id || !p.title || p.ended) continue;
+      if (p.sentAt === null || p.sentAt === undefined) continue;
+      const exp = Number(p.expiresAt ?? 0);
+      if (exp > 0 && exp <= now) continue;
+      activePromos.push({
+        id: p.id,
+        title: p.title,
+        percentOff: Number(p.percentOff ?? 0),
+        expiresAt: exp,
+        scope: "local",
+      });
+    } catch {
+      // skip malformed record
+    }
+  }
+  activePromos.sort((a, b) => b.percentOff - a.percentOff);
+
+  const menuRows = sql.exec(`SELECT data FROM records WHERE collection = 'menu'`).toArray();
+  const drinks: string[] = [];
+  for (const r of menuRows) {
+    try {
+      const m = JSON.parse(String(r.data)) as { name?: string; hidden?: boolean };
+      if (m.name && !m.hidden) drinks.push(m.name);
+    } catch {
+      // skip malformed record
+    }
+  }
+  return {
+    activePromos,
+    signatureDrinks: drinks.length > 0 ? drinks.slice(0, 3) : DEFAULT_SIGNATURE_DRINKS,
+    drinkCount: drinks.length > 0 ? drinks.length : 8,
+  };
+}
+
+export function seedLocalPromoIfEmpty(
+  sql: SqlStorage,
+  promo: { id: string; title: string; percentOff: number; validDays?: number },
+): void {
+  const existing = sql.exec(`SELECT COUNT(*) AS n FROM records WHERE collection = 'promos'`).toArray();
+  if (Number(existing[0]?.n ?? 0) > 0) return;
+  const now = Number(nowSecs());
+  const expiresAt = now + (promo.validDays ?? 60) * 86400;
+  const data = JSON.stringify({
+    id: promo.id,
+    title: promo.title,
+    percentOff: promo.percentOff,
+    createdAt: now,
+    expiresAt,
+    sentAt: now,
+    ended: false,
+    recipients: 0,
+    usedBy: [],
+  });
+  sql.exec(
+    `INSERT OR IGNORE INTO records (collection, id, data, revision, created, updated) VALUES ('promos', ?, ?, 1, ?, ?)`,
+    promo.id,
+    data,
+    now,
+    now,
+  );
+}
+
 export function mintSuperadminToken(sql: SqlStorage, tenant: string, email = "superadmin@coffee.local"): string {
   const subject = `superadmin:${email}`;
   sql.exec(

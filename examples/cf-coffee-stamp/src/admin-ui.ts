@@ -37,7 +37,10 @@ export const ADMIN_HTML = `<!doctype html>
         <h1>Coffee Platform Superadmin</h1>
         <p class="sub">Each shop runs in its own isolated Durable Object with its own SQLite database.</p>
       </div>
-      <button id="logoutBtn" class="sec hidden">Sign out</button>
+      <div class="row">
+        <a href="/shops" target="_blank" style="text-decoration:none;"><button type="button" class="sec">Browse Cafés Map</button></a>
+        <button id="logoutBtn" class="sec hidden">Sign out</button>
+      </div>
     </div>
 
     <div id="loginCard" class="card">
@@ -61,7 +64,13 @@ export const ADMIN_HTML = `<!doctype html>
         <form id="createForm" class="row">
           <input id="newSlug" placeholder="slug (e.g. blue-bottle)" pattern="[a-z0-9][a-z0-9-]{0,31}" required />
           <input id="newName" placeholder="Shop Name" required />
-          <input id="newStamps" type="number" min="1" max="30" value="8" style="width:90px" title="Stamps required" />
+          <input id="newStamps" type="number" min="1" max="30" value="8" style="width:82px" title="Stamps required" />
+          <input id="newAddress" placeholder="Street address (e.g. Váci utca 12)" />
+          <input id="newNeighborhood" placeholder="Neighborhood" style="width:140px" />
+          <input id="newCity" placeholder="City" value="Budapest" style="width:115px" />
+          <input id="newLat" type="number" step="0.0001" placeholder="Lat (47.4979)" style="width:125px" />
+          <input id="newLng" type="number" step="0.0001" placeholder="Lng (19.0402)" style="width:125px" />
+          <input id="newTagline" placeholder="Short tagline (optional)" style="flex:1;min-width:180px" />
           <button type="submit">Create Shop</button>
         </form>
         <div id="createErr" class="err"></div>
@@ -129,16 +138,23 @@ export const ADMIN_HTML = `<!doctype html>
         const roiLine = r
           ? \` · Won +\${euro(r.memberRevenueCents)} · Giveaways −\${euro(r.totalGiveawayCostCents)}\${r.roiMultiple != null ? " (" + r.roiMultiple + "× ROI)" : ""}\`
           : "";
+        const locParts = [s.config.address, s.config.neighborhood, s.config.city].filter(Boolean);
+        const coordsLine = s.config.lat && s.config.lng ? \` (\${s.config.lat}, \${s.config.lng})\` : "";
+        const locLine = locParts.length
+          ? \`<div style="font-size:0.83rem;color:#57534e;margin-top:3px;">📍 \${locParts.join(", ")}\${coordsLine}</div>\`
+          : \`<div style="font-size:0.8rem;color:#a8a29e;margin-top:3px;">📍 No location set</div>\`;
         const div = document.createElement("div");
         div.className = "shop";
         div.innerHTML = \`
           <div>
             <strong>\${s.name}</strong> <span class="slug">\${s.slug}</span>
+            \${locLine}
             <div style="font-size:0.85rem;color:#78716c;margin-top:4px;">
               Stamps: \${s.config["stamps-required"] || 8} · Hours: \${s.config["opening-hour"] || 7}:00–\${s.config["closing-hour"] || 18}:00\${roiLine}
             </div>
           </div>
           <div class="row">
+            <button type="button" class="sec" data-loc="\${s.slug}">Edit Location</button>
             <a href="/menu/\${s.slug}.html" target="_blank" style="text-decoration:none;"><button type="button" class="sec">Share Menu</button></a>
             <button class="sec" data-open="\${s.slug}" data-path="/">Kiosk</button>
             <button class="sec" data-imp="\${s.slug}" data-path="/barista">Barista</button>
@@ -147,6 +163,27 @@ export const ADMIN_HTML = `<!doctype html>
         \`;
         shopsList.appendChild(div);
       }
+      const shopBySlug = new Map(shops.map((s) => [s.slug, s]));
+      shopsList.querySelectorAll("[data-loc]").forEach((btn) => {
+        btn.onclick = async () => {
+          const slug = btn.dataset.loc;
+          const s = shopBySlug.get(slug);
+          const address = prompt("Street address:", s?.config.address || "");
+          if (address === null) return;
+          const neighborhood = prompt("Neighborhood:", s?.config.neighborhood || "");
+          if (neighborhood === null) return;
+          const city = prompt("City:", s?.config.city || "Budapest");
+          if (city === null) return;
+          const coords = prompt("Coordinates (lat, lng):", s?.config.lat && s?.config.lng ? \`\${s.config.lat}, \${s.config.lng}\` : "47.4979, 19.0402");
+          if (coords === null) return;
+          const [latRaw, lngRaw] = coords.split(",").map((x) => x.trim());
+          await api(\`/admin/api/shops/\${slug}\`, {
+            method: "PATCH",
+            body: { address, neighborhood, city, lat: latRaw, lng: lngRaw },
+          });
+          await renderShops();
+        };
+      });
       shopsList.querySelectorAll("[data-open]").forEach((btn) => {
         btn.onclick = () => {
           document.cookie = \`cf_tenant=\${btn.dataset.open}; Path=/; SameSite=Lax\`;
@@ -189,10 +226,21 @@ export const ADMIN_HTML = `<!doctype html>
             slug: document.getElementById("newSlug").value.trim(),
             name: document.getElementById("newName").value.trim(),
             stampsRequired: Number(document.getElementById("newStamps").value || 8),
+            address: document.getElementById("newAddress").value.trim(),
+            neighborhood: document.getElementById("newNeighborhood").value.trim(),
+            city: document.getElementById("newCity").value.trim(),
+            lat: document.getElementById("newLat").value.trim(),
+            lng: document.getElementById("newLng").value.trim(),
+            tagline: document.getElementById("newTagline").value.trim(),
           },
         });
         document.getElementById("newSlug").value = "";
         document.getElementById("newName").value = "";
+        document.getElementById("newAddress").value = "";
+        document.getElementById("newNeighborhood").value = "";
+        document.getElementById("newLat").value = "";
+        document.getElementById("newLng").value = "";
+        document.getElementById("newTagline").value = "";
         await renderShops();
       } catch (err) {
         document.getElementById("createErr").textContent = err.message;
