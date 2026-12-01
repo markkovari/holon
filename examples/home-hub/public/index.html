@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>Home Hub — WIT + NATS</title>
+  <script>
+    (function () {
+      try {
+        var m = localStorage.getItem("coffee_theme") || "system";
+        var dark = m === "dark" || (m !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      } catch (e) {}
+    })();
+  </script>
+  <style>
+    :root {
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --bg: #f4f5f7; --fg: #111827; --card: #ffffff; --border: #e5e7eb; --muted: #6b7280; --accent: #2563eb; --on: #10b981;
+    }
+    html.dark {
+      --bg: #0f1419; --fg: #f3f4f6; --card: #182028; --border: #2a3441; --muted: #9ca3af; --accent: #60a5fa; --on: #34d399;
+    }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--fg); padding: 20px; }
+    .wrap { max-width: 1040px; margin: 0 auto; display: grid; gap: 18px; }
+    header { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 12px; }
+    h1 { margin: 0; font-size: 1.5rem; }
+    .sub { margin: 2px 0 0; color: var(--muted); font-size: 0.9rem; }
+    .grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 16px; display: grid; gap: 10px; }
+    .row { display: flex; justify-content: space-between; align-items: center; gap: 10px; }
+    .pill { font-size: 0.72rem; font-weight: 700; padding: 3px 8px; border-radius: 999px; border: 1px solid var(--border); color: var(--muted); }
+    .pill.on { background: rgba(16, 185, 129, 0.15); color: var(--on); border-color: rgba(16, 185, 129, 0.35); }
+    button { padding: 7px 12px; border-radius: 8px; border: 1px solid var(--border); background: var(--card); color: var(--fg); font-weight: 600; cursor: pointer; }
+    button.primary { background: var(--accent); color: #fff; border-color: transparent; }
+    .theme-pill { display: inline-flex; gap: 2px; padding: 3px; border-radius: 999px; border: 1px solid var(--border); background: var(--card); }
+    .theme-pill button { border: 0; width: 28px; height: 28px; padding: 0; border-radius: 999px; }
+    .theme-pill button.active { background: var(--accent); color: #fff; }
+    pre { margin: 0; font-size: 0.78rem; color: var(--muted); overflow-x: auto; }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <header>
+      <div>
+        <h1>Home Hub</h1>
+        <p class="sub">WIT-typed Wasm plugins + NATS hardware bridge</p>
+      </div>
+      <div class="row">
+        <button id="scanBtn">Scan Network</button>
+        <button class="primary" id="simMotionBtn">Simulate NATS Motion</button>
+        <span class="theme-pill" role="group" aria-label="Color theme">
+          <button type="button" data-theme="light">☀️</button>
+          <button type="button" data-theme="system">💻</button>
+          <button type="button" data-theme="dark">🌙</button>
+        </span>
+      </div>
+    </header>
+
+    <section>
+      <div id="entities" class="grid"></div>
+    </section>
+
+    <section class="card">
+      <div class="row"><strong>NATS Event Stream</strong><span class="pill" id="eventCount">0 events</span></div>
+      <pre id="events">Waiting for events…</pre>
+    </section>
+  </div>
+
+  <script>
+    (function () {
+      const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+      const current = () => { try { const v = localStorage.getItem("coffee_theme"); return v === "light" || v === "dark" ? v : "system"; } catch { return "system"; } };
+      const apply = (mode) => {
+        const dark = mode === "dark" || (mode !== "light" && mq && mq.matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        document.querySelectorAll("[data-theme]").forEach((b) => b.classList.toggle("active", b.dataset.theme === mode));
+      };
+      document.querySelectorAll("[data-theme]").forEach((b) => {
+        b.onclick = () => {
+          const mode = b.dataset.theme || "system";
+          try { if (mode === "system") localStorage.removeItem("coffee_theme"); else localStorage.setItem("coffee_theme", mode); } catch {}
+          apply(mode);
+        };
+      });
+      apply(current());
+    })();
+
+    async function refresh() {
+      const res = await fetch("/api/states");
+      const data = await res.json();
+      const root = document.getElementById("entities");
+      root.innerHTML = "";
+      for (const e of data.entities) {
+        const st = e.current?.state;
+        const isBool = st?.tag === "on-off";
+        const isOn = isBool && st.val;
+        const label = isBool ? (isOn ? "ON" : "OFF") : st?.tag === "numeric" ? `${st.val}${e.unitOfMeasurement || ""}` : st?.tag === "text" ? st.val : "—";
+        const card = document.createElement("div");
+        card.className = "card";
+        card.innerHTML = `
+          <div class="row">
+            <div><strong>${e.name}</strong><div class="sub">${e.area || "Home"} · ${e.pluginId}</div></div>
+            <span class="pill ${isOn ? "on" : ""}">${label}</span>
+          </div>
+          ${e.domain === "light" || e.domain === "switch" ? `<button onclick="toggleEntity('${e.entityId}', ${!isOn})">${isOn ? "Turn off" : "Turn on"}</button>` : ""}
+        `;
+        root.appendChild(card);
+      }
+      document.getElementById("eventCount").textContent = `${data.events.length} events`;
+      document.getElementById("events").textContent = data.events.slice(0, 8).map((ev) => `${new Date(ev.ts).toLocaleTimeString()}  ${ev.subject}`).join("\n") || "No events yet";
+    }
+
+    window.toggleEntity = async (entityId, on) => {
+      await fetch("/api/services", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ entityId, service: on ? "turn_on" : "turn_off", params: [] }),
+      });
+      await refresh();
+    };
+
+    document.getElementById("scanBtn").onclick = async () => {
+      const btn = document.getElementById("scanBtn");
+      btn.disabled = true;
+      btn.textContent = "Scanning…";
+      try {
+        const res = await fetch("/api/scan", { method: "POST" });
+        const data = await res.json();
+        btn.textContent = `Found ${data.discovered} (${data.sources?.arpNeighbors ?? 0} LAN)`;
+      } catch {
+        btn.textContent = "Scan failed";
+      } finally {
+        btn.disabled = false;
+        await refresh();
+      }
+    };
+
+    document.getElementById("simMotionBtn").onclick = async () => {
+      await fetch("/api/nats/simulate", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          subject: "home.state.binary_sensor.hallway_motion",
+          payload: {
+            meta: { pluginId: "zigbee2mqtt", sentAtMs: Date.now() },
+            state: { entityId: "binary_sensor.hallway_motion", state: { tag: "on-off", val: true }, attributes: [], updatedAtMs: Date.now() },
+          },
+        }),
+      });
+      await refresh();
+    };
+
+    refresh();
+  </script>
+</body>
+</html>

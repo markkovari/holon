@@ -1,0 +1,135 @@
+package home:plugin@0.1.0;
+
+/// Strongly-typed domain model shared by all in-process Wasm plugins,
+/// the core hub, and NATS-bridged hardware daemons.
+interface types {
+    /// Canonical entity domains.
+    enum domain {
+        light,
+        switch,
+        sensor,
+        binary-sensor,
+        climate,
+        cover,
+        lock,
+        media-player,
+        notify,
+    }
+
+    /// Strongly-typed primary state value.
+    variant state-value {
+        on-off(bool),
+        numeric(float64),
+        text(string),
+        unavailable,
+    }
+
+    /// Typed attribute values (avoids untyped JSON blobs for common fields).
+    variant attribute-value {
+        bool-val(bool),
+        int-val(s64),
+        float-val(float64),
+        str-val(string),
+    }
+
+    record attribute {
+        key: string,
+        val: attribute-value,
+    }
+
+    record entity-descriptor {
+        entity-id: string,               // e.g. "light.kitchen_ceiling"
+        domain: domain,
+        name: string,
+        area: option<string>,            // e.g. "kitchen"
+        device-id: option<string>,
+        unit-of-measurement: option<string>,
+        supported-features: list<string>,
+    }
+
+    record entity-state {
+        entity-id: string,
+        state: state-value,
+        attributes: list<attribute>,
+        updated-at-ms: u64,
+    }
+
+    record service-call {
+        entity-id: string,
+        service: string,                 // e.g. "turn_on", "set_temperature"
+        params: list<attribute>,
+    }
+
+    record plugin-manifest {
+        id: string,                      // e.g. "philips-hue"
+        name: string,
+        version: string,
+        domains: list<domain>,
+        /// JSON Schema for plugin configuration UI
+        config-schema-json: string,
+    }
+
+    variant plugin-error {
+        invalid-config(string),
+        unreachable(string),
+        unsupported-service(string),
+        unauthorized(string),
+        internal(string),
+    }
+}
+
+/// Sandboxed host capabilities exposed to each plugin.
+interface host {
+    use types.{entity-descriptor, entity-state};
+
+    /// Register newly discovered entities with the core hub.
+    register-entities: func(entities: list<entity-descriptor>);
+    /// Push updated entity states into the core hub (and NATS if bridged).
+    report-states: func(states: list<entity-state>);
+    /// Read plugin-scoped configuration/secret.
+    get-config: func(key: string) -> option<string>;
+    /// Emit a structured log entry.
+    log: func(level: string, message: string);
+}
+
+/// Optional NATS subject conventions for out-of-process hardware bridges.
+interface nats-bridge {
+    use types.{entity-descriptor, entity-state, service-call};
+
+    record bridge-envelope {
+        plugin-id: string,
+        sent-at-ms: u64,
+    }
+
+    /// Subject: home.discovery.<plugin_id>
+    record discovery-msg {
+        meta: bridge-envelope,
+        entities: list<entity-descriptor>,
+    }
+
+    /// Subject: home.state.<entity_id>
+    record state-msg {
+        meta: bridge-envelope,
+        state: entity-state,
+    }
+
+    /// Subject: home.cmd.<plugin_id>.<service>
+    record command-msg {
+        meta: bridge-envelope,
+        call: service-call,
+    }
+}
+
+/// Every in-process Wasm integration plugin implements this world.
+world home-plugin {
+    import host;
+
+    use types.{plugin-manifest, entity-descriptor, entity-state, service-call, plugin-error};
+
+    export manifest: func() -> plugin-manifest;
+    export init: func(config-json: string) -> result<_, plugin-error>;
+    export discover: func() -> result<list<entity-descriptor>, plugin-error>;
+    export poll: func() -> result<list<entity-state>, plugin-error>;
+    export call-service: func(call: service-call) -> result<entity-state, plugin-error>;
+    export health: func() -> result<_, plugin-error>;
+}
