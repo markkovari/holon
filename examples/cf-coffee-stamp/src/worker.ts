@@ -100,10 +100,8 @@ export class CoffeeShopDO extends DurableObject<Env> {
   }
 
   private async rebuildStaticMenu(slug: string): Promise<void> {
-    const [menuRes, cfgRes] = await Promise.all([
-      this.handleWasmRequest(new Request("https://internal/api/menu")),
-      this.handleWasmRequest(new Request("https://internal/api/config")),
-    ]);
+    const menuRes = await this.handleWasmRequest(new Request("https://internal/api/menu"));
+    const cfgRes = await this.handleWasmRequest(new Request("https://internal/api/config"));
     if (!menuRes.ok || !cfgRes.ok) return;
     const menu = (await menuRes.json()) as MenuPayload;
     const cfg = (await cfgRes.json()) as { shopName?: string };
@@ -114,7 +112,14 @@ export class CoffeeShopDO extends DurableObject<Env> {
     const nowIso = new Date().toISOString();
     const etag = Date.now().toString(36);
     const html = renderStaticMenuHtml(slug, shopName, { open, close }, menu, nowIso);
-    const json = JSON.stringify({ slug, shopName, etag, updatedAt: nowIso, ...menu });
+    const json = JSON.stringify({
+      slug,
+      shopName,
+      etag,
+      templateVersion: MENU_TEMPLATE_VERSION,
+      updatedAt: nowIso,
+      ...menu,
+    });
     putStaticFile(this.ctx.storage.sql, "/menu.html", "text/html; charset=utf-8", html, `"${etag}"`);
     putStaticFile(this.ctx.storage.sql, "/menu.json", "application/json; charset=utf-8", json, `"${etag}"`);
   }
@@ -187,10 +192,11 @@ export class CoffeeShopDO extends DurableObject<Env> {
     ) {
       const filePath = url.pathname.replace("/_internal/static", "");
       let file = getStaticFile(this.ctx.storage.sql, filePath);
-      if (
+      const stale =
         !file ||
-        (filePath === "/menu.html" && !file.body.includes(`menu-template:${MENU_TEMPLATE_VERSION}`))
-      ) {
+        (filePath === "/menu.html" && !file.body.includes(`menu-template:${MENU_TEMPLATE_VERSION}`)) ||
+        (filePath === "/menu.json" && !file.body.includes(`"templateVersion":"${MENU_TEMPLATE_VERSION}"`));
+      if (stale) {
         await this.rebuildStaticMenu(slug);
         file = getStaticFile(this.ctx.storage.sql, filePath);
       }
@@ -199,7 +205,7 @@ export class CoffeeShopDO extends DurableObject<Env> {
         headers: {
           "content-type": file.contentType,
           etag: file.etag,
-          "cache-control": "public, max-age=60, s-maxage=3600",
+          "cache-control": "public, max-age=30, must-revalidate",
         },
       });
     }

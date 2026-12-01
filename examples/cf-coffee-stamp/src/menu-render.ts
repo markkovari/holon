@@ -1,4 +1,4 @@
-export const MENU_TEMPLATE_VERSION = "v2-svg";
+export const MENU_TEMPLATE_VERSION = "v3-svg";
 
 export interface MenuDrink {
   id: string;
