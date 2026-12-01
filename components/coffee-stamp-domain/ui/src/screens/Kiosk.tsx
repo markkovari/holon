@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Bell, Coffee, LogIn, LogOut } from "lucide-react"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { call, ApiError, type Json } from "@/lib/api"
@@ -335,6 +336,7 @@ export default function Kiosk() {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-3">
+            <ThemeToggle variant="hero" />
             {idleNote && (
               <span id="idleNote" role="status" className="rounded-full bg-amber-400/20 px-4 py-2 text-base font-bold text-amber-200">
                 {idleNote}

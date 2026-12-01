@@ -1,5 +1,6 @@
 import { Toaster } from "@/components/ui/sonner"
 import { usePath } from "@/lib/router"
+import { useTheme } from "@/lib/theme"
 import Kiosk from "@/screens/Kiosk"
 import Barista from "@/screens/Barista"
 import Customer from "@/screens/Customer"
@@ -11,6 +12,7 @@ import Shops from "@/screens/Shops"
 // /, /shops, /kiosk, /me, /barista, /owner and /m/{pairId}, so a reload or a scanned QR lands on the right one.
 export default function App() {
   const path = usePath()
+  const { resolved } = useTheme()
   let screen
   if (path === "/barista") screen = <Barista />
   else if (path === "/owner") screen = <Owner />
@@ -21,7 +23,7 @@ export default function App() {
   return (
     <>
       {screen}
-      <Toaster position="bottom-center" richColors />
+      <Toaster position="bottom-center" richColors theme={resolved} />
     </>
   )
 }

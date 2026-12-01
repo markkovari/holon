@@ -18,6 +18,7 @@ import {
   X,
 } from "lucide-react"
 import { toast } from "sonner"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -229,11 +230,9 @@ function ShopMap({
           }px;box-shadow:0 3px 10px rgba(0,0,0,0.32);${
             isSelected ? "outline:4px solid rgba(124,45,18,0.22);" : ""
           }">☕</div>
-          <div style="margin-top:3px;padding:2px 7px;border-radius:6px;background:rgba(255,255,255,0.96);border:1px solid ${
-            isSelected ? "#7c2d12" : "#e7e5e4"
-          };color:#1c1917;font-size:10.5px;font-weight:${
+          <div class="cafe-pin-label${isSelected ? " selected" : ""}" style="margin-top:3px;padding:2px 7px;border-radius:6px;font-size:10.5px;font-weight:${
             isSelected ? 700 : 600
-          };white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.12);">${escHtml(label)}</div>
+          };white-space:nowrap;box-shadow:0 1px 4px rgba(0,0,0,0.16);">${escHtml(label)}</div>
         </div>`,
       })
 
@@ -272,22 +271,22 @@ function ShopMap({
   }, [selectedShop])
 
   return (
-    <Card className="overflow-hidden border-border/80 bg-[#fbf8f3] p-0 shadow-sm">
+    <Card className="overflow-hidden border-border/80 bg-card p-0 shadow-sm">
       <div className="relative z-0">
         <div ref={containerRef} className="h-[320px] w-full sm:h-[380px]" />
 
         {selectedShop && (
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-background/95 px-4 py-3">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border/70 bg-card/95 px-4 py-3">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="font-semibold text-foreground">{selectedShop.name}</span>
                 {closestSlug === selectedShop.slug && userCoords && (
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800">
+                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                     Closest café
                   </span>
                 )}
                 {selectedShop.maxDiscountPercent > 0 && (
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900 dark:bg-amber-500/20 dark:text-amber-300">
                     Up to {selectedShop.maxDiscountPercent}% off
                   </span>
                 )}
@@ -505,11 +504,11 @@ export default function Shops() {
   )
 
   return (
-    <div className="min-h-screen bg-[#faf7f2] text-foreground">
+    <div className="min-h-screen bg-background text-foreground">
       <header className="sticky top-0 z-[1200] border-b border-border/70 bg-background/95 backdrop-blur">
         <div className="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 px-4 py-3 sm:px-6">
           <a href="/" className="flex items-center gap-2.5">
-            <div className="flex size-9 items-center justify-center rounded-xl bg-amber-900 text-amber-50">
+            <div className="flex size-9 items-center justify-center rounded-xl bg-amber-900 text-amber-50 dark:bg-amber-500/20 dark:text-amber-300">
               <Compass className="size-5" />
             </div>
             <div>
@@ -521,13 +520,14 @@ export default function Shops() {
           </a>
 
           <div className="flex flex-wrap items-center gap-2">
+            <ThemeToggle />
             {me ? (
               <>
                 <a href="/me">
-                  <Button variant="outline" size="sm" className="gap-1.5 border-amber-300 bg-amber-50/70 text-amber-950 hover:bg-amber-100">
+                  <Button variant="outline" size="sm" className="gap-1.5 border-amber-300 bg-amber-50/70 text-amber-950 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25">
                     <User className="size-3.5" />
                     <span className="font-bold">{String(me.name || "Passport")}</span>
-                    <span className="rounded-full bg-amber-900 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-50">
+                    <span className="rounded-full bg-amber-900 px-1.5 py-0.5 text-[10px] font-extrabold text-amber-50 dark:bg-amber-400 dark:text-stone-950">
                       {vouchersCount > 0 ? `${vouchersCount} free` : `${stampsHave}/${stampsNeed} ★`}
                     </span>
                   </Button>
@@ -553,7 +553,7 @@ export default function Shops() {
 
         {/* Collapsible top sign-in / register drawer */}
         {authOpen && !me && (
-          <div className="border-t border-border/70 bg-white/95">
+          <div className="border-t border-border/70 bg-card/95">
             <div className="mx-auto max-w-5xl px-4 py-4 sm:px-6">
               <form onSubmit={submitAuth} className="flex flex-wrap items-center gap-2.5">
                 <div className="flex rounded-lg bg-muted p-0.5 text-xs font-bold">
@@ -670,7 +670,7 @@ export default function Shops() {
               <button
                 type="button"
                 onClick={clearLocation}
-                className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100"
+                className="inline-flex items-center gap-1 rounded-full bg-blue-50 px-2.5 py-1 text-xs font-medium text-blue-800 hover:bg-blue-100 dark:bg-blue-500/20 dark:text-blue-200 dark:hover:bg-blue-500/30"
               >
                 <MapPin className="size-3" />
                 {userCoords.label}
@@ -693,7 +693,7 @@ export default function Shops() {
         <Card className="border-border/80 bg-card p-4 shadow-sm space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <Tag className="size-4 text-amber-800" />
+              <Tag className="size-4 text-amber-800 dark:text-amber-400" />
               <h2 className="text-sm font-bold">Where are the discounts?</h2>
               <span className="text-xs text-muted-foreground">
                 Tap a deal to see which cafés honor it
@@ -703,7 +703,7 @@ export default function Shops() {
               <button
                 type="button"
                 onClick={clearAllFilters}
-                className="text-xs font-medium text-amber-800 hover:underline"
+                className="text-xs font-medium text-amber-800 hover:underline dark:text-amber-400"
               >
                 Reset filters
               </button>
@@ -720,7 +720,7 @@ export default function Shops() {
               className={cn(
                 "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
                 !selectedDiscount && minOff === 0
-                  ? "border-stone-900 bg-stone-900 text-white"
+                  ? "border-primary bg-primary text-primary-foreground"
                   : "border-border bg-background hover:bg-muted",
               )}
             >
@@ -735,8 +735,8 @@ export default function Shops() {
               className={cn(
                 "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
                 !selectedDiscount && minOff === 1
-                  ? "border-amber-700 bg-amber-700 text-white"
-                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100",
+                  ? "border-amber-700 bg-amber-700 text-white dark:border-amber-500 dark:bg-amber-500 dark:text-stone-950"
+                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25",
               )}
             >
               Any active discount
@@ -750,8 +750,8 @@ export default function Shops() {
               className={cn(
                 "rounded-full border px-3 py-1.5 text-xs font-semibold transition",
                 !selectedDiscount && minOff === 20
-                  ? "border-amber-700 bg-amber-700 text-white"
-                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100",
+                  ? "border-amber-700 bg-amber-700 text-white dark:border-amber-500 dark:bg-amber-500 dark:text-stone-950"
+                  : "border-amber-300 bg-amber-50 text-amber-900 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200 dark:hover:bg-amber-500/25",
               )}
             >
               20%+ off
@@ -770,9 +770,9 @@ export default function Shops() {
                   className={cn(
                     "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-semibold transition",
                     active
-                      ? "border-emerald-700 bg-emerald-700 text-white"
+                      ? "border-emerald-700 bg-emerald-700 text-white dark:border-emerald-500 dark:bg-emerald-500 dark:text-stone-950"
                       : d.scope === "global"
-                        ? "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100"
+                        ? "border-emerald-200 bg-emerald-50 text-emerald-900 hover:bg-emerald-100 dark:border-emerald-500/40 dark:bg-emerald-500/15 dark:text-emerald-200 dark:hover:bg-emerald-500/25"
                         : "border-border bg-background text-foreground hover:bg-muted",
                   )}
                 >
@@ -781,7 +781,7 @@ export default function Shops() {
                   <span
                     className={cn(
                       "rounded-full px-1.5 py-0.5 text-[10px]",
-                      active ? "bg-white/20 text-white" : "bg-black/5 text-muted-foreground",
+                      active ? "bg-white/20 text-current" : "bg-muted text-muted-foreground",
                     )}
                   >
                     {d.scope === "global"
@@ -887,8 +887,8 @@ export default function Shops() {
                   className={cn(
                     "flex cursor-pointer flex-col justify-between gap-4 border p-5 transition",
                     isSelected
-                      ? "border-amber-800/70 bg-white ring-2 ring-amber-800/15 shadow-md"
-                      : "border-border/80 bg-white hover:border-amber-800/40 shadow-sm",
+                      ? "border-primary/70 bg-card ring-2 ring-primary/20 shadow-md"
+                      : "border-border/80 bg-card hover:border-primary/40 shadow-sm",
                   )}
                 >
                   <div className="space-y-3">
@@ -897,7 +897,7 @@ export default function Shops() {
                         <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-lg font-bold leading-snug">{s.name}</h3>
                           {isClosest && (
-                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800">
+                            <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-[11px] font-bold text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300">
                               #1 Closest
                             </span>
                           )}
@@ -909,7 +909,7 @@ export default function Shops() {
 
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         {s.distanceKm !== null && (
-                          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-800">
+                          <span className="rounded-full bg-blue-50 px-2.5 py-0.5 text-xs font-bold text-blue-800 dark:bg-blue-500/20 dark:text-blue-200">
                             {fmtDist(s.distanceKm)} · {s.walkMinutes}m walk
                           </span>
                         )}
@@ -917,8 +917,8 @@ export default function Shops() {
                           className={cn(
                             "rounded-full px-2 py-0.5 text-[11px] font-semibold",
                             s.hours.openNow
-                              ? "bg-emerald-50 text-emerald-800"
-                              : "bg-stone-100 text-stone-600",
+                              ? "bg-emerald-50 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                              : "bg-muted text-muted-foreground",
                           )}
                         >
                           {s.hours.openNow ? "Open" : "Closed"} · {fmtHours(s.hours.open, s.hours.close)}
@@ -928,7 +928,7 @@ export default function Shops() {
 
                     {/* Address */}
                     <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                      <MapPin className="size-3.5 shrink-0 text-amber-800" />
+                      <MapPin className="size-3.5 shrink-0 text-amber-800 dark:text-amber-400" />
                       <span>
                         {[s.location.address, s.location.neighborhood, s.location.city]
                           .filter(Boolean)
@@ -938,8 +938,8 @@ export default function Shops() {
 
                     {/* Active Discounts */}
                     {s.discounts.length > 0 ? (
-                      <div className="space-y-1.5 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3">
-                        <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900">
+                      <div className="space-y-1.5 rounded-xl border border-amber-200/80 bg-amber-50/60 p-3 dark:border-amber-500/30 dark:bg-amber-500/10">
+                        <div className="text-[11px] font-bold uppercase tracking-wider text-amber-900 dark:text-amber-300">
                           Active discounts here
                         </div>
                         {s.discounts.map((d) => (
@@ -947,19 +947,19 @@ export default function Shops() {
                             key={`${s.slug}-${d.scope}-${d.id}`}
                             className="flex items-center justify-between gap-2 text-xs"
                           >
-                            <span className="font-semibold text-stone-900">{d.title}</span>
+                            <span className="font-semibold text-foreground">{d.title}</span>
                             <div className="flex shrink-0 items-center gap-1.5">
                               <span
                                 className={cn(
                                   "rounded-full px-2 py-0.5 text-[10px] font-semibold",
                                   d.scope === "global"
-                                    ? "bg-emerald-100 text-emerald-800"
-                                    : "bg-amber-200/80 text-amber-950",
+                                    ? "bg-emerald-100 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300"
+                                    : "bg-amber-200/80 text-amber-950 dark:bg-amber-500/25 dark:text-amber-200",
                                 )}
                               >
                                 {d.scope === "global" ? "All cafés" : "Shop exclusive"}
                               </span>
-                              <span className="rounded-md bg-amber-800 px-1.5 py-0.5 text-[11px] font-extrabold text-white">
+                              <span className="rounded-md bg-amber-800 px-1.5 py-0.5 text-[11px] font-extrabold text-white dark:bg-amber-500 dark:text-stone-950">
                                 {d.percentOff}% OFF
                               </span>
                             </div>
@@ -974,7 +974,7 @@ export default function Shops() {
 
                     {/* Signature drinks & stamp rate */}
                     <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
-                      <span className="rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-semibold text-stone-700">
+                      <span className="rounded-md bg-muted px-2 py-0.5 text-[11px] font-semibold text-foreground/80">
                         {s.stampsRequired} stamps = 1 free
                       </span>
                       {s.signatureDrinks.map((drink) => (

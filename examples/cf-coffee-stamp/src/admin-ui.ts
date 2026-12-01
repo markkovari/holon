@@ -4,27 +4,86 @@ export const ADMIN_HTML = `<!doctype html>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
   <title>Coffee Platform — Superadmin</title>
+  <script>
+    (function () {
+      try {
+        var m = localStorage.getItem("coffee_theme") || "system";
+        var dark = m === "dark" || (m !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      } catch (e) {}
+    })();
+  </script>
   <style>
-    :root { color-scheme: light; font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; }
-    body { margin: 0; background: #f6f3ee; color: #1c1917; }
+    :root {
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --bg: #f6f3ee;
+      --fg: #1c1917;
+      --sub: #78716c;
+      --card: #ffffff;
+      --border: #e7e5e4;
+      --divider: #f0ece6;
+      --input-bg: #ffffff;
+      --input-border: #d6d3d1;
+      --btn-bg: #292524;
+      --btn-fg: #ffffff;
+      --sec-bg: #e7e5e4;
+      --sec-fg: #1c1917;
+      --slug-bg: #f5f5f4;
+      --slug-fg: #57534e;
+      --kpi-bg: #faf8f5;
+      --win-bg: #ecfdf5;
+      --win-border: #a7f3d0;
+      --win-fg: #065f46;
+      --cost-bg: #fffbeb;
+      --cost-border: #fde68a;
+      --cost-fg: #92400e;
+    }
+    html.dark {
+      --bg: #171311;
+      --fg: #f5efe6;
+      --sub: #b0a396;
+      --card: #221c18;
+      --border: #3a3029;
+      --divider: #312822;
+      --input-bg: #1b1613;
+      --input-border: #473b33;
+      --btn-bg: #e6a95c;
+      --btn-fg: #1c140e;
+      --sec-bg: #322923;
+      --sec-fg: #f5efe6;
+      --slug-bg: #2f2722;
+      --slug-fg: #cfc4b8;
+      --kpi-bg: #1c1714;
+      --win-bg: rgba(16, 185, 129, 0.14);
+      --win-border: rgba(16, 185, 129, 0.35);
+      --win-fg: #6ee7b7;
+      --cost-bg: rgba(245, 158, 11, 0.14);
+      --cost-border: rgba(245, 158, 11, 0.35);
+      --cost-fg: #fcd34d;
+    }
+    body { margin: 0; background: var(--bg); color: var(--fg); }
     .wrap { max-width: 880px; margin: 40px auto; padding: 0 20px; }
     h1 { font-size: 1.6rem; margin: 0 0 6px; }
-    .sub { color: #78716c; margin: 0 0 24px; font-size: 0.95rem; }
-    .card { background: #fff; border: 1px solid #e7e5e4; border-radius: 14px; padding: 20px; margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    .sub { color: var(--sub); margin: 0 0 24px; font-size: 0.95rem; }
+    .card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 20px; margin-bottom: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.06); }
     .row { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; }
-    input { padding: 9px 12px; border: 1px solid #d6d3d1; border-radius: 8px; font-size: 0.95rem; }
-    button { padding: 9px 14px; border: 0; border-radius: 8px; font-size: 0.9rem; font-weight: 600; cursor: pointer; background: #292524; color: #fff; }
-    button.sec { background: #e7e5e4; color: #1c1917; }
+    input { padding: 9px 12px; border: 1px solid var(--input-border); border-radius: 8px; font-size: 0.95rem; background: var(--input-bg); color: var(--fg); }
+    button { padding: 9px 14px; border: 0; border-radius: 8px; font-size: 0.9rem; font-weight: 600; cursor: pointer; background: var(--btn-bg); color: var(--btn-fg); }
+    button.sec { background: var(--sec-bg); color: var(--sec-fg); }
     button.accent { background: #92400e; color: #fff; }
-    .shop { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid #f0ece6; flex-wrap: wrap; }
+    .theme-pill { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: var(--sec-bg); border: 1px solid var(--border); }
+    .theme-pill button { padding: 0; border: 0; background: transparent; color: var(--sub); width: 28px; height: 28px; border-radius: 999px; cursor: pointer; font-size: 13px; display: grid; place-items: center; }
+    .theme-pill button.active { background: var(--card); color: var(--fg); box-shadow: 0 1px 2px rgba(0,0,0,.15); }
+    .shop { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 14px 0; border-top: 1px solid var(--divider); flex-wrap: wrap; }
     .shop:first-child { border-top: 0; padding-top: 0; }
-    .slug { font-family: ui-monospace, monospace; font-size: 0.82rem; background: #f5f5f4; padding: 2px 7px; border-radius: 6px; color: #57534e; }
-    .err { color: #b91c1c; font-size: 0.9rem; margin-top: 8px; }
+    .slug { font-family: ui-monospace, monospace; font-size: 0.82rem; background: var(--slug-bg); padding: 2px 7px; border-radius: 6px; color: var(--slug-fg); }
+    .err { color: #ef4444; font-size: 0.9rem; margin-top: 8px; }
     .hidden { display: none; }
     .grid4 { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: 12px; }
-    .kpi { border: 1px solid #e7e5e4; border-radius: 12px; padding: 14px; background: #faf8f5; }
-    .kpi.win { background: #ecfdf5; border-color: #a7f3d0; color: #065f46; }
-    .kpi.cost { background: #fffbeb; border-color: #fde68a; color: #92400e; }
+    .kpi { border: 1px solid var(--border); border-radius: 12px; padding: 14px; background: var(--kpi-bg); }
+    .kpi.win { background: var(--win-bg); border-color: var(--win-border); color: var(--win-fg); }
+    .kpi.cost { background: var(--cost-bg); border-color: var(--cost-border); color: var(--cost-fg); }
     .kpi .lbl { font-size: 0.75rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.05em; opacity: 0.8; }
     .kpi .val { font-size: 1.5rem; font-weight: 800; margin-top: 4px; font-variant-numeric: tabular-nums; }
     .kpi .sub2 { font-size: 0.78rem; margin-top: 3px; opacity: 0.8; }
@@ -38,6 +97,11 @@ export const ADMIN_HTML = `<!doctype html>
         <p class="sub">Each shop runs in its own isolated Durable Object with its own SQLite database.</p>
       </div>
       <div class="row">
+        <span class="theme-pill" role="group" aria-label="Color theme">
+          <button type="button" data-theme="light" title="Light mode" aria-label="Light mode">☀️</button>
+          <button type="button" data-theme="system" title="System theme" aria-label="System theme">💻</button>
+          <button type="button" data-theme="dark" title="Dark mode" aria-label="Dark mode">🌙</button>
+        </span>
         <a href="/" target="_blank" style="text-decoration:none;"><button type="button" class="sec">Browse Cafés Map</button></a>
         <button id="logoutBtn" class="sec hidden">Sign out</button>
       </div>
@@ -251,6 +315,28 @@ export const ADMIN_HTML = `<!doctype html>
       await api("/admin/api/logout", { method: "POST" });
       await load();
     };
+
+    (function () {
+      const mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+      const current = () => {
+        try { const v = localStorage.getItem("coffee_theme"); return v === "light" || v === "dark" ? v : "system"; } catch { return "system"; }
+      };
+      const apply = (mode) => {
+        const dark = mode === "dark" || (mode !== "light" && mq && mq.matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        document.querySelectorAll("[data-theme]").forEach((b) => b.classList.toggle("active", b.dataset.theme === mode));
+      };
+      document.querySelectorAll("[data-theme]").forEach((btn) => {
+        btn.onclick = () => {
+          const mode = btn.dataset.theme || "system";
+          try { if (mode === "system") localStorage.removeItem("coffee_theme"); else localStorage.setItem("coffee_theme", mode); } catch {}
+          apply(mode);
+        };
+      });
+      if (mq && mq.addEventListener) mq.addEventListener("change", () => { if (current() === "system") apply("system"); });
+      apply(current());
+    })();
 
     load();
   </script>

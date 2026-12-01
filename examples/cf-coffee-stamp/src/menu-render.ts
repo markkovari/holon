@@ -1,4 +1,4 @@
-export const MENU_TEMPLATE_VERSION = "v3-svg";
+export const MENU_TEMPLATE_VERSION = "v4-theme";
 
 export interface MenuDrink {
   id: string;
@@ -163,33 +163,76 @@ export function renderStaticMenuHtml(
   <meta property="og:description" content="${esc(desc)}" />
   <meta property="og:type" content="website" />
   <link rel="canonical" href="/menu/${esc(slug)}.html" />
+  <script>
+    (function () {
+      try {
+        var m = localStorage.getItem("coffee_theme") || "system";
+        var dark = m === "dark" || (m !== "light" && window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+      } catch (e) {}
+    })();
+  </script>
   <style>
-    :root { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; color: #1c1917; background: #faf7f2; }
+    :root {
+      font-family: ui-sans-serif, system-ui, -apple-system, sans-serif;
+      --bg: #faf7f2;
+      --fg: #1c1917;
+      --card: #ffffff;
+      --border: #e7e5e4;
+      --divider: #f2eee8;
+      --muted: #78716c;
+      --desc: #57534e;
+      --price: #78350f;
+      --cup-bg: #faf5ec;
+      --cup-border: #efe7da;
+      --badge-bg: #fef3c7;
+      --badge-fg: #92400e;
+      color: var(--fg);
+      background: var(--bg);
+    }
+    html.dark {
+      --bg: #171311;
+      --fg: #f5efe6;
+      --card: #221c18;
+      --border: #3a3029;
+      --divider: #312822;
+      --muted: #b0a396;
+      --desc: #cfc4b8;
+      --price: #f5b96b;
+      --cup-bg: #2c241f;
+      --cup-border: #3f342c;
+      --badge-bg: rgba(245, 158, 11, 0.2);
+      --badge-fg: #fde68a;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; padding: 24px 16px 48px; }
+    body { margin: 0; padding: 24px 16px 48px; background: var(--bg); color: var(--fg); }
     .wrap { max-width: 720px; margin: 0 auto; }
     header { background: linear-gradient(135deg, #26140d 0%, #3c2014 55%, #57301e 100%); color: #fffbeb; border-radius: 22px; padding: 26px 24px; margin-bottom: 18px; box-shadow: 0 10px 28px rgba(38,20,13,.16); }
     .eyebrow { display: inline-block; background: rgba(251,191,36,.18); color: #fde68a; font-size: 0.72rem; font-weight: 800; letter-spacing: 0.1em; text-transform: uppercase; padding: 4px 10px; border-radius: 999px; margin-bottom: 10px; }
     h1 { margin: 0 0 8px; font-size: 1.85rem; letter-spacing: -0.025em; color: #fff; }
     .meta { color: rgba(254,243,199,.82); font-size: 0.92rem; display: flex; justify-content: space-between; gap: 12px; flex-wrap: wrap; align-items: center; }
-    .nav { display: flex; gap: 8px; flex-wrap: wrap; }
+    .nav { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
     .cta { display: inline-block; background: #fff; color: #26140d; text-decoration: none; padding: 8px 15px; border-radius: 999px; font-size: 0.86rem; font-weight: 700; }
     .cta.ghost { background: rgba(255,255,255,.14); color: #fff; border: 1px solid rgba(255,255,255,.25); }
-    .cat { background: #fff; border: 1px solid #e7e5e4; border-radius: 18px; padding: 20px 22px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.03); }
-    h2 { margin: 0 0 14px; font-size: 0.8rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.09em; color: #78716c; }
-    .item { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid #f2eee8; }
+    .theme-pill { display: inline-flex; align-items: center; gap: 2px; padding: 3px; border-radius: 999px; background: rgba(255,255,255,.12); border: 1px solid rgba(255,255,255,.22); }
+    .theme-pill button { border: 0; background: transparent; color: rgba(254,243,199,.8); width: 28px; height: 28px; border-radius: 999px; cursor: pointer; font-size: 13px; display: grid; place-items: center; }
+    .theme-pill button.active { background: #fff; color: #1c1917; }
+    .cat { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 20px 22px; margin-bottom: 14px; box-shadow: 0 1px 3px rgba(0,0,0,.04); }
+    h2 { margin: 0 0 14px; font-size: 0.8rem; font-weight: 800; text-transform: uppercase; letter-spacing: 0.09em; color: var(--muted); }
+    .item { display: flex; align-items: center; gap: 14px; padding: 12px 0; border-top: 1px solid var(--divider); }
     .item:first-child { border-top: 0; padding-top: 0; }
     .item:last-child { padding-bottom: 0; }
-    .cup-wrap { width: 58px; height: 58px; flex-shrink: 0; border-radius: 14px; background: #faf5ec; border: 1px solid #efe7da; display: grid; place-items: center; }
+    .cup-wrap { width: 58px; height: 58px; flex-shrink: 0; border-radius: 14px; background: var(--cup-bg); border: 1px solid var(--cup-border); display: grid; place-items: center; }
     .cup { width: 46px; height: 46px; display: block; }
     .info { flex: 1; min-width: 0; }
     .top { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
-    .name { font-weight: 700; font-size: 1.04rem; color: #1c1917; }
-    .price { font-weight: 800; font-size: 1rem; color: #78350f; font-variant-numeric: tabular-nums; flex-shrink: 0; }
-    .desc { margin: 4px 0 0; color: #57534e; font-size: 0.88rem; line-height: 1.4; }
-    .badge { font-size: 0.72rem; background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 999px; font-weight: 600; vertical-align: middle; margin-left: 6px; }
-    .extras { background: #fff; border: 1px solid #e7e5e4; border-radius: 18px; padding: 16px 22px; font-size: 0.88rem; color: #57534e; display: grid; gap: 6px; }
-    footer { text-align: center; color: #a8a29e; font-size: 0.8rem; margin-top: 20px; }
+    .name { font-weight: 700; font-size: 1.04rem; color: var(--fg); }
+    .price { font-weight: 800; font-size: 1rem; color: var(--price); font-variant-numeric: tabular-nums; flex-shrink: 0; }
+    .desc { margin: 4px 0 0; color: var(--desc); font-size: 0.88rem; line-height: 1.4; }
+    .badge { font-size: 0.72rem; background: var(--badge-bg); color: var(--badge-fg); padding: 2px 8px; border-radius: 999px; font-weight: 600; vertical-align: middle; margin-left: 6px; }
+    .extras { background: var(--card); border: 1px solid var(--border); border-radius: 18px; padding: 16px 22px; font-size: 0.88rem; color: var(--desc); display: grid; gap: 6px; }
+    footer { text-align: center; color: var(--muted); font-size: 0.8rem; margin-top: 20px; }
   </style>
 </head>
 <body>
@@ -200,6 +243,11 @@ export function renderStaticMenuHtml(
       <div class="meta">
         <span>Open ${esc(hours.open)}:00–${esc(hours.close)}:00 · ${menu.drinks.length} drinks</span>
         <span class="nav">
+          <span class="theme-pill" role="group" aria-label="Color theme">
+            <button type="button" data-theme="light" title="Light mode" aria-label="Light mode">☀️</button>
+            <button type="button" data-theme="system" title="System theme" aria-label="System theme">💻</button>
+            <button type="button" data-theme="dark" title="Dark mode" aria-label="Dark mode">🌙</button>
+          </span>
           <a class="cta ghost" href="/">Find Cafés</a>
           <a class="cta" href="/me">My Passport</a>
         </span>
@@ -209,6 +257,31 @@ export function renderStaticMenuHtml(
     ${extras ? `<div class="extras">${extras}</div>` : ""}
     <footer>Static menu snapshot · Updated ${esc(updatedAtIso)}</footer>
   </div>
+  <script>
+    (function () {
+      var mq = window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)");
+      function apply(mode) {
+        var dark = mode === "dark" || (mode !== "light" && mq && mq.matches);
+        document.documentElement.classList.toggle("dark", dark);
+        document.documentElement.style.colorScheme = dark ? "dark" : "light";
+        document.querySelectorAll("[data-theme]").forEach(function (b) {
+          b.classList.toggle("active", b.getAttribute("data-theme") === mode);
+        });
+      }
+      function current() {
+        try { var v = localStorage.getItem("coffee_theme"); return v === "light" || v === "dark" ? v : "system"; } catch (e) { return "system"; }
+      }
+      document.querySelectorAll("[data-theme]").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+          var mode = btn.getAttribute("data-theme") || "system";
+          try { if (mode === "system") localStorage.removeItem("coffee_theme"); else localStorage.setItem("coffee_theme", mode); } catch (e) {}
+          apply(mode);
+        });
+      });
+      if (mq && mq.addEventListener) mq.addEventListener("change", function () { if (current() === "system") apply("system"); });
+      apply(current());
+    })();
+  </script>
 </body>
 </html>`;
 }

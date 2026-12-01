@@ -16,10 +16,10 @@ interface SeriesDef {
 }
 
 export const SERIES: SeriesDef[] = [
-  { key: "memberFull", label: "Signed-in (full price)", short: "Member", color: "#10b981", tint: "bg-emerald-500/15 text-emerald-800 border-emerald-500/30" },
-  { key: "memberDiscounted", label: "Signed-in (discounted)", short: "Discounted", color: "#0ea5e9", tint: "bg-sky-500/15 text-sky-800 border-sky-500/30" },
-  { key: "memberFree", label: "Free coffee redeemed", short: "Free coffee", color: "#8b5cf6", tint: "bg-violet-500/15 text-violet-800 border-violet-500/30" },
-  { key: "guest", label: "Walk-in guest", short: "Guest", color: "#f59e0b", tint: "bg-amber-500/15 text-amber-900 border-amber-500/30" },
+  { key: "memberFull", label: "Signed-in (full price)", short: "Member", color: "#10b981", tint: "bg-emerald-500/15 text-emerald-800 dark:text-emerald-300 border-emerald-500/30" },
+  { key: "memberDiscounted", label: "Signed-in (discounted)", short: "Discounted", color: "#0ea5e9", tint: "bg-sky-500/15 text-sky-800 dark:text-sky-300 border-sky-500/30" },
+  { key: "memberFree", label: "Free coffee redeemed", short: "Free coffee", color: "#8b5cf6", tint: "bg-violet-500/15 text-violet-800 dark:text-violet-300 border-violet-500/30" },
+  { key: "guest", label: "Walk-in guest", short: "Guest", color: "#f59e0b", tint: "bg-amber-500/15 text-amber-900 dark:text-amber-300 border-amber-500/30" },
 ]
 
 export interface ChartPoint {

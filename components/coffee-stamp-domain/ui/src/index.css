@@ -91,6 +91,47 @@
     --warn: oklch(0.75 0.15 75);
 }
 
+.dark {
+    --background: oklch(0.165 0.014 55);
+    --foreground: oklch(0.945 0.012 80);
+    --card: oklch(0.215 0.016 55);
+    --card-foreground: oklch(0.945 0.012 80);
+    --popover: oklch(0.22 0.016 55);
+    --popover-foreground: oklch(0.945 0.012 80);
+    --primary: oklch(0.75 0.12 68);
+    --primary-foreground: oklch(0.17 0.02 50);
+    --secondary: oklch(0.265 0.016 55);
+    --secondary-foreground: oklch(0.93 0.012 80);
+    --muted: oklch(0.255 0.015 55);
+    --muted-foreground: oklch(0.71 0.02 70);
+    --accent: oklch(0.30 0.035 60);
+    --accent-foreground: oklch(0.95 0.015 80);
+    --destructive: oklch(0.64 0.21 25);
+    --border: oklch(0.31 0.018 55);
+    --input: oklch(0.32 0.02 55);
+    --ring: oklch(0.75 0.12 68);
+    --chart-1: oklch(0.72 0.14 60);
+    --chart-2: oklch(0.64 0.12 50);
+    --chart-3: oklch(0.78 0.12 78);
+    --chart-4: oklch(0.55 0.09 50);
+    --chart-5: oklch(0.84 0.09 85);
+    --sidebar: oklch(0.19 0.015 55);
+    --sidebar-foreground: oklch(0.945 0.012 80);
+    --sidebar-primary: oklch(0.75 0.12 68);
+    --sidebar-primary-foreground: oklch(0.17 0.02 50);
+    --sidebar-accent: oklch(0.265 0.016 55);
+    --sidebar-accent-foreground: oklch(0.93 0.012 80);
+    --sidebar-border: oklch(0.31 0.018 55);
+    --sidebar-ring: oklch(0.75 0.12 68);
+    --ok: oklch(0.70 0.16 155);
+    --warn: oklch(0.78 0.15 78);
+    --shadow-xs: 0 1px 2px oklch(0 0 0 / 0.32);
+    --shadow-sm: 0 1px 3px oklch(0 0 0 / 0.38), 0 2px 6px oklch(0 0 0 / 0.28);
+    --shadow-md: 0 3px 6px oklch(0 0 0 / 0.38), 0 10px 24px oklch(0 0 0 / 0.36);
+    --shadow-lg: 0 6px 12px oklch(0 0 0 / 0.42), 0 18px 40px oklch(0 0 0 / 0.44);
+    --shadow-xl: 0 10px 20px oklch(0 0 0 / 0.48), 0 28px 64px oklch(0 0 0 / 0.54);
+}
+
 @theme inline {
     --color-ok: var(--ok);
     --color-warn: var(--warn);
@@ -105,6 +146,9 @@
     background-image: radial-gradient(60rem 30rem at 50% -10%, oklch(0.93 0.05 70 / 0.55), transparent 70%);
     background-attachment: fixed;
     min-height: 100vh;
+  }
+  .dark body {
+    background-image: radial-gradient(60rem 32rem at 50% -10%, oklch(0.30 0.06 55 / 0.35), transparent 72%);
   }
   html {
     @apply font-sans;
@@ -135,3 +179,47 @@
   100% { box-shadow: var(--shadow-md); }
 }
 .ticket.new { animation: fresh 3.5s ease-out; }
+.dark .ticket.new { animation: fresh-dark 3.5s ease-out; }
+@keyframes fresh-dark {
+  0% { box-shadow: 0 0 0 3px oklch(0.75 0.14 70), 0 0 28px oklch(0.75 0.14 70 / 0.4); background: oklch(0.28 0.05 65); }
+  100% { box-shadow: var(--shadow-md); }
+}
+
+/* Dark-mode OpenStreetMap styling without requiring an API key: invert only the map tiles, keep custom café pins crisp. */
+.dark .leaflet-container {
+  background: #1b1714;
+}
+.dark .leaflet-tile-pane {
+  filter: invert(100%) hue-rotate(180deg) brightness(92%) contrast(88%) saturate(82%);
+}
+.dark .leaflet-control-zoom a {
+  background-color: #26201c;
+  color: #f5efe6;
+  border-color: #3d342e;
+}
+.dark .leaflet-control-zoom a:hover {
+  background-color: #362d27;
+}
+.dark .leaflet-control-attribution {
+  background: rgba(24, 20, 17, 0.85) !important;
+  color: #b8aea3 !important;
+}
+.dark .leaflet-control-attribution a {
+  color: #e6b87d !important;
+}
+.cafe-pin-label {
+  background: rgba(255, 255, 255, 0.96);
+  border: 1px solid #e7e5e4;
+  color: #1c1917;
+}
+.cafe-pin-label.selected {
+  border-color: #7c2d12;
+}
+.dark .cafe-pin-label {
+  background: rgba(31, 26, 22, 0.96);
+  border-color: #4a3f37;
+  color: #f7f1e8;
+}
+.dark .cafe-pin-label.selected {
+  border-color: #f59e0b;
+}

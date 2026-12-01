@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react"
 import { ArrowRight, Check, Coffee, Minus, Plus, Star } from "lucide-react"
 import { toast } from "sonner"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
@@ -41,9 +42,9 @@ function beep() {
 }
 
 const COLUMNS = [
-  { status: "queued", title: "Queued", count: "cntQueued", body: "colQueued", tone: "bg-warn/20 text-amber-700", edge: "border-l-warn" },
-  { status: "brewing", title: "Brewing", count: "cntBrewing", body: "colBrewing", tone: "bg-sky-500/15 text-sky-700", edge: "border-l-sky-500" },
-  { status: "ready", title: "Ready for pickup", count: "cntReady", body: "colReady", tone: "bg-ok/20 text-emerald-700", edge: "border-l-ok" },
+  { status: "queued", title: "Queued", count: "cntQueued", body: "colQueued", tone: "bg-warn/20 text-amber-700 dark:text-amber-300", edge: "border-l-warn" },
+  { status: "brewing", title: "Brewing", count: "cntBrewing", body: "colBrewing", tone: "bg-sky-500/15 text-sky-700 dark:text-sky-300", edge: "border-l-sky-500" },
+  { status: "ready", title: "Ready for pickup", count: "cntReady", body: "colReady", tone: "bg-ok/20 text-emerald-700 dark:text-emerald-300", edge: "border-l-ok" },
 ] as const
 
 export default function Barista() {
@@ -172,6 +173,7 @@ function Board({ staff, shop }: { staff: ReturnType<typeof useStaff>; shop: stri
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          <ThemeToggle />
           <label className="inline-flex items-center gap-2 text-sm text-muted-foreground">
             <input id="beepToggle" type="checkbox" className="size-4 accent-primary" checked={beepOn} onChange={(e) => setBeepOn(e.target.checked)} />
             Sound on new order

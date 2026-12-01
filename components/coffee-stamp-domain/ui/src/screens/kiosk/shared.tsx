@@ -29,8 +29,8 @@ export function IdentityBanner({
       className={cn(
         "banner flex items-center justify-between gap-4 rounded-2xl border-2 px-5 py-3 text-2xl leading-tight font-extrabold shadow-sm",
         member
-          ? "member border-emerald-500 bg-emerald-50 text-emerald-800"
-          : "guest border-dashed border-amber-700/40 bg-amber-50 text-amber-900",
+          ? "member border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/15 dark:text-emerald-200"
+          : "guest border-dashed border-amber-700/40 bg-amber-50 text-amber-900 dark:border-amber-500/40 dark:bg-amber-500/15 dark:text-amber-200",
         className,
       )}
     >

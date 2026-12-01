@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react"
 import { Coffee, ExternalLink, Gift, LogOut, Sparkles, Tag } from "lucide-react"
 import { toast } from "sonner"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
@@ -236,6 +237,7 @@ export default function Customer() {
             <p className="mt-1 text-sm text-amber-100/75">{String(me.email || "")}</p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
+            <ThemeToggle variant="hero" />
             <Button asChild variant="outline" className="rounded-full border-white/25 bg-white/12 text-white hover:bg-white/20 hover:text-white">
               <a href="/">Cafés Map</a>
             </Button>
@@ -316,13 +318,15 @@ export default function Customer() {
                   <span
                     className={cn(
                       "mt-1 inline-block rounded-full px-2.5 py-0.5 text-xs font-bold",
-                      o.scope === "global" ? "bg-sky-500/15 text-sky-800" : "bg-amber-500/20 text-amber-900",
+                      o.scope === "global"
+                        ? "bg-sky-500/15 text-sky-800 dark:text-sky-300"
+                        : "bg-amber-500/20 text-amber-900 dark:text-amber-300",
                     )}
                   >
                     {o.scope === "global" ? "Valid at all cafés" : "Shop-local offer"}
                   </span>
                 </div>
-                <span className="rounded-xl bg-emerald-500/15 px-3 py-1.5 text-lg font-black text-emerald-800">
+                <span className="rounded-xl bg-emerald-500/15 px-3 py-1.5 text-lg font-black text-emerald-800 dark:text-emerald-300">
                   −{Number(o.percentOff)}%
                 </span>
               </Card>
@@ -393,7 +397,7 @@ export default function Customer() {
                         </span>
                       )}
                       {o.approved && !o.freeCoffee && (
-                        <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-900">
+                        <span className="rounded-full bg-amber-500/20 px-2 py-0.5 text-xs font-bold text-amber-900 dark:text-amber-300">
                           +1 ☕
                         </span>
                       )}

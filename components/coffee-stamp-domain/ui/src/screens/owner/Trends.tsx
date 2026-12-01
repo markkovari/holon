@@ -430,36 +430,36 @@ export default function Trends({ req }: { req: Req }) {
               <Panel
                 title="Loyalty P&L — Won vs. Given Away"
                 action={
-                  <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-emerald-800">
+                  <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
                     {loyalty.roiMultiple != null ? `${num(loyalty.roiMultiple)}× return on giveaways` : "No giveaways yet"}
                   </span>
                 }
               >
                 <div id="loyaltyRoi" className="grid grid-cols-2 gap-3">
                   <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-                    <div className="text-xs font-bold tracking-wide text-emerald-900/75 uppercase">Won from members</div>
-                    <div className="mt-1 text-2xl font-black text-emerald-800 tabular-nums">
+                    <div className="text-xs font-bold tracking-wide text-emerald-900/75 uppercase dark:text-emerald-200/80">Won from members</div>
+                    <div className="mt-1 text-2xl font-black text-emerald-800 tabular-nums dark:text-emerald-300">
                       +{euro(loyalty.memberRevenueCents)}
                     </div>
-                    <div className="mt-1 text-xs text-emerald-900/75">
+                    <div className="mt-1 text-xs text-emerald-900/75 dark:text-emerald-200/75">
                       {num(loyalty.memberOrders)} signed-in orders ({num(loyalty.uniqueMembers)} members)
                     </div>
                   </div>
                   <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
-                    <div className="text-xs font-bold tracking-wide text-amber-900/75 uppercase">Free coffees given</div>
-                    <div className="mt-1 text-2xl font-black text-amber-900 tabular-nums">
+                    <div className="text-xs font-bold tracking-wide text-amber-900/75 uppercase dark:text-amber-200/80">Free coffees given</div>
+                    <div className="mt-1 text-2xl font-black text-amber-900 tabular-nums dark:text-amber-300">
                       −{euro(loyalty.freeCoffeeCostCents)}
                     </div>
-                    <div className="mt-1 text-xs text-amber-900/75">
+                    <div className="mt-1 text-xs text-amber-900/75 dark:text-amber-200/75">
                       {num(loyalty.freeCoffeesCount)} free coffees redeemed
                     </div>
                   </div>
                   <div className="rounded-2xl border border-rose-500/25 bg-rose-500/10 p-4">
-                    <div className="text-xs font-bold tracking-wide text-rose-900/75 uppercase">Promo discounts</div>
-                    <div className="mt-1 text-2xl font-black text-rose-900 tabular-nums">
+                    <div className="text-xs font-bold tracking-wide text-rose-900/75 uppercase dark:text-rose-200/80">Promo discounts</div>
+                    <div className="mt-1 text-2xl font-black text-rose-900 tabular-nums dark:text-rose-300">
                       −{euro(loyalty.promoDiscountCostCents)}
                     </div>
-                    <div className="mt-1 text-xs text-rose-900/75">
+                    <div className="mt-1 text-xs text-rose-900/75 dark:text-rose-200/75">
                       {num(loyalty.promoOrdersCount)} discounted orders
                     </div>
                   </div>
