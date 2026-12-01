@@ -23,21 +23,30 @@ export function createServer({ scanOnBoot = true } = {}) {
 
   const runScan = async () => {
     const found = await scanLocalNetwork();
-    if (found.entities.length > 0) {
-      hub.handleNatsMessage("home.discovery.lan-scanner", {
-        meta: { pluginId: "lan-scanner", sentAtMs: Date.now() },
-        entities: found.entities,
+    const byPlugin = new Map();
+    for (const e of found.entities) {
+      const pid = e.pluginId ?? "lan-scanner";
+      if (!byPlugin.has(pid)) byPlugin.set(pid, []);
+      const { pluginId: _pid, ...desc } = e;
+      byPlugin.get(pid).push(desc);
+    }
+    for (const [pluginId, entities] of byPlugin.entries()) {
+      hub.handleNatsMessage(`home.discovery.${pluginId}`, {
+        meta: { pluginId, sentAtMs: Date.now() },
+        entities,
       });
-      for (const st of found.states) {
-        hub.handleNatsMessage(`home.state.${st.entityId}`, {
-          meta: { pluginId: "lan-scanner", sentAtMs: Date.now() },
-          state: st,
-        });
-      }
       eventLog.unshift({
         ts: Date.now(),
-        subject: "home.discovery.lan-scanner",
-        payload: { count: found.entities.length, sources: found.sources },
+        subject: `home.discovery.${pluginId}`,
+        payload: { count: entities.length },
+      });
+    }
+    for (const st of found.states) {
+      const pluginId = st.pluginId ?? "lan-scanner";
+      const { pluginId: _pid, ...state } = st;
+      hub.handleNatsMessage(`home.state.${state.entityId}`, {
+        meta: { pluginId, sentAtMs: Date.now() },
+        state,
       });
     }
     return found;
@@ -243,6 +252,7 @@ async function scanLocalNetwork() {
   for (const d of devices) {
     const entityId = `${d.domain}.${toSlug(d.name)}`;
     entities.push({
+      pluginId: "mdns-scanner",
       entityId,
       domain: d.domain,
       name: `${d.name} (${d.label})`,
@@ -250,6 +260,7 @@ async function scanLocalNetwork() {
       supportedFeatures: [],
     });
     states.push({
+      pluginId: "mdns-scanner",
       entityId,
       state: { tag: "text", val: "online" },
       attributes: [],
@@ -260,6 +271,7 @@ async function scanLocalNetwork() {
   for (const b of btDevices) {
     const entityId = `sensor.bt_${toSlug(b.name)}`;
     entities.push({
+      pluginId: "bluetooth-scanner",
       entityId,
       domain: "sensor",
       name: `${b.name} (Bluetooth)`,
@@ -267,6 +279,7 @@ async function scanLocalNetwork() {
       supportedFeatures: [],
     });
     states.push({
+      pluginId: "bluetooth-scanner",
       entityId,
       state: { tag: "text", val: b.connected ? (b.battery ? `connected · ${b.battery}` : "connected") : "paired" },
       attributes: [],
@@ -277,6 +290,7 @@ async function scanLocalNetwork() {
   for (const s of ssdpDevices) {
     const entityId = `switch.upnp_${toSlug(s.ip)}`;
     entities.push({
+      pluginId: "upnp-scanner",
       entityId,
       domain: "switch",
       name: `${s.server || s.ip} (UPnP)`,
@@ -284,6 +298,7 @@ async function scanLocalNetwork() {
       supportedFeatures: [],
     });
     states.push({
+      pluginId: "upnp-scanner",
       entityId,
       state: { tag: "text", val: "online" },
       attributes: [],
