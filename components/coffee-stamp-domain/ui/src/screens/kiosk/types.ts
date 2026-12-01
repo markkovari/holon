@@ -29,6 +29,7 @@ export interface Offer {
   id: string
   title: string
   percentOff: number
+  scope?: string
 }
 export interface Bind {
   id: string
@@ -38,6 +39,7 @@ export interface Bind {
 export interface Order {
   id: string
   orderNumber: number
+  items?: Array<{ drink: string; size?: string; mods?: string[]; qty?: number }>
   status?: string
   purchaseApprovedAt?: number | null
   boundTo?: string | null

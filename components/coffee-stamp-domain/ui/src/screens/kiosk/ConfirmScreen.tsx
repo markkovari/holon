@@ -5,8 +5,9 @@ import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/compone
 import { eur } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { first } from "./cart"
+import { CoffeeCup } from "./CoffeeCup"
 import { QrImage } from "./QrImage"
-import { IdentityBanner, type KioskCall } from "./shared"
+import type { KioskCall } from "./shared"
 import type { Bind, Order } from "./types"
 
 const CONFIRM_IDLE_MS = 120000
@@ -159,13 +160,13 @@ export default function ConfirmScreen({
     }
   }
 
-  const showQr = bindState === "qr"
-  const showBox = showQr || !!boundTo
+  const showQr = bindState === "qr" && !boundTo
   const [statusLabel, statusHint] = STATUS[status] || STATUS.queued
   const hint =
     bindState === "expired" && !boundTo
       ? "The scan window has closed. Tap “Not you?” for a new code."
       : (hintOverride ?? statusHint)
+  const items = order.items ?? []
 
   return (
     <Dialog open onOpenChange={(o) => !o && onClose()}>
@@ -185,27 +186,17 @@ export default function ConfirmScreen({
           id="confirmInner"
           className={cn(
             "grid w-full items-center gap-10 lg:gap-14",
-            showBox ? "max-w-[1500px] lg:grid-cols-[minmax(0,1fr)_auto]" : "max-w-[900px]",
-            !showBox && "solo",
+            showQr ? "max-w-[1440px] lg:grid-cols-[minmax(0,1fr)_auto]" : "max-w-[780px]",
+            !showQr && "solo",
           )}
         >
-          <div>
-            <DialogTitle asChild>
-              <p id="confirmNumber" className="m-0 text-6xl leading-none font-black tracking-tight text-primary lg:text-8xl">
-                Order #{order.orderNumber}
-              </p>
-            </DialogTitle>
-            <DialogDescription asChild>
-              <p id="confirmLine" className="mt-3 mb-7 text-3xl font-bold text-foreground lg:text-4xl">
-                {boundTo ? `We'll call ${first(boundTo)}` : guestLine}
-              </p>
-            </DialogDescription>
-            <div className="chips flex flex-wrap items-center justify-center gap-3">
+          <div className="rounded-[2rem] border bg-card/90 p-10 shadow-2xl backdrop-blur">
+            <div className="mb-4 flex items-center justify-center gap-3">
               <span
                 id="confirmStatus"
                 data-s={status}
                 className={cn(
-                  "inline-block rounded-full border-2 px-10 py-4 text-3xl font-extrabold shadow-md lg:text-4xl",
+                  "inline-block rounded-full border-2 px-6 py-2 text-xl font-extrabold shadow-xs",
                   STATUS_STYLE[status] || STATUS_STYLE.queued,
                 )}
               >
@@ -214,79 +205,102 @@ export default function ConfirmScreen({
               {approved && (
                 <span
                   id="confirmApproved"
-                  className="inline-block rounded-full border-2 border-emerald-500 bg-emerald-50 px-8 py-4 text-3xl font-extrabold text-emerald-800 shadow-md"
+                  className="inline-block rounded-full border-2 border-emerald-500 bg-emerald-50 px-6 py-2 text-xl font-extrabold text-emerald-800 shadow-xs"
                 >
                   Paid ✓
                 </span>
               )}
             </div>
-            {!approved && (
-              <p id="confirmPay" className="mt-6 mb-0 text-3xl font-extrabold text-primary lg:text-4xl">
-                {charge <= 0 ? "Nothing to pay — it's on us 🎁" : `Pay ${eur(charge)} at the counter`}
+
+            <DialogTitle asChild>
+              <p id="confirmNumber" className="m-0 text-6xl leading-none font-black tracking-tight text-primary lg:text-7xl">
+                Order #{order.orderNumber}
               </p>
+            </DialogTitle>
+            <DialogDescription asChild>
+              <p id="confirmLine" className="mt-2 mb-6 text-2xl font-bold text-muted-foreground">
+                {boundTo ? `We'll call ${first(boundTo)}` : guestLine}
+              </p>
+            </DialogDescription>
+
+            {items.length > 0 && (
+              <div id="confirmDrinks" className="mx-auto mb-6 flex flex-wrap justify-center gap-4">
+                {items.map((it, idx) => (
+                  <div
+                    key={idx}
+                    className="flex items-center gap-4 rounded-3xl border-2 border-primary/15 bg-secondary/55 px-6 py-4 text-left shadow-sm"
+                  >
+                    <CoffeeCup drink={it.drink} className="size-20" />
+                    <div>
+                      <div className="text-2xl font-black text-foreground">
+                        {(it.qty ?? 1) > 1 ? `${it.qty}× ` : ""}
+                        {it.drink}
+                      </div>
+                      <div className="text-lg font-medium text-muted-foreground">
+                        {[it.size, ...(it.mods ?? [])].filter(Boolean).join(" · ") || "Regular"}
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-            <IdentityBanner
-              id="confirmIdentity"
-              member={!!boundTo}
-              title={boundTo ? `${first(boundTo)} ★` : "Guest"}
-              sub={boundTo ? (approved ? "Stamp collected ✓" : "your stamp counts when you pay") : "no stamp for this order"}
-              className="mx-auto mt-6 max-w-[900px] justify-center text-center text-3xl"
-            />
-            <div id="confirmHint" className="mt-5 min-h-9 text-xl text-muted-foreground">
+
+            <div className="mb-6 flex flex-wrap items-center justify-center gap-3">
+              {!approved && (
+                <span id="confirmPay" className="rounded-2xl bg-primary/10 px-6 py-3 text-2xl font-black text-primary">
+                  {charge <= 0 ? "🎁 Free coffee — €0.00" : `Pay ${eur(charge)} at the counter`}
+                </span>
+              )}
+              {boundTo && (
+                <span
+                  id="confirmIdentity"
+                  className="rounded-2xl border-2 border-emerald-500/40 bg-emerald-50 px-6 py-3 text-xl font-extrabold text-emerald-800"
+                >
+                  ★ {first(boundTo)} · {approved ? "Stamp collected ✓" : "Stamp counts when you pay"}
+                </span>
+              )}
+            </div>
+
+            <div id="confirmHint" className="sr-only">
               {hint}
             </div>
-            <div className="btnrow mt-6 flex flex-wrap justify-center gap-4">
-              {!approved && (
+
+            <div className="btnrow mt-2 flex flex-wrap justify-center gap-4">
+              {!approved && boundTo && (
                 <Button
                   id="notYou"
                   variant="outline"
                   disabled={resetting}
                   onClick={notYou}
-                  className="h-16 rounded-full px-9 text-xl font-bold shadow-sm"
+                  className="h-20 rounded-full px-10 text-xl font-bold shadow-sm"
                 >
-                  Not you?
+                  Not {first(boundTo)}?
                 </Button>
               )}
               <Button
                 id="confirmDone"
                 ref={doneRef}
-                variant="secondary"
                 onClick={onClose}
-                className="h-16 rounded-full px-12 text-xl font-bold shadow-md"
+                className="h-20 min-w-[260px] rounded-full px-14 text-2xl font-black shadow-lg"
               >
                 Done
               </Button>
             </div>
           </div>
 
-          {showBox && (
-            <div id="bindBox" className="mx-auto w-full max-w-[520px] text-center">
-              {showQr && (
-                <div id="bindQrWrap" className="rounded-3xl bg-white p-5 text-neutral-900 shadow-xl">
-                  <div
-                    id="bindQr"
-                    aria-label="Scan to collect a stamp for this order"
-                  >
-                    <QrImage svg={bind?.qrSvg || ""} alt="" className="block h-auto w-full" />
-                  </div>
-                  <div id="bindTimer" className="mt-2 text-xl font-bold text-neutral-600">
-                    Code valid for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
-                  </div>
+          {showQr && (
+            <div id="bindBox" className="mx-auto w-full max-w-[460px] text-center">
+              <div id="bindQrWrap" className="rounded-3xl bg-white p-5 text-neutral-900 shadow-xl">
+                <div id="bindQr" aria-label="Scan to collect a stamp for this order">
+                  <QrImage svg={bind?.qrSvg || ""} alt="" className="block h-auto w-full" />
                 </div>
-              )}
-              {showQr && (
-                <p id="bindHelp" className="mt-4 mb-0 text-2xl font-extrabold lg:text-3xl">
-                  Scan with your phone to collect a stamp
-                </p>
-              )}
-              {boundTo && (
-                <div
-                  id="bindDone"
-                  className="rounded-3xl border-2 border-emerald-500 bg-emerald-50 px-7 py-6 text-3xl font-extrabold text-emerald-800 shadow-md"
-                >
-                  Stamp will count when you pay ✓
+                <div id="bindTimer" className="mt-2 text-xl font-bold text-neutral-600">
+                  Code valid for {Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}
                 </div>
-              )}
+              </div>
+              <p id="bindHelp" className="mt-4 mb-0 text-2xl font-extrabold">
+                Scan with your phone to collect a stamp
+              </p>
             </div>
           )}
         </div>

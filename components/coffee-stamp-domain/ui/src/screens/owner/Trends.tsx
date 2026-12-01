@@ -4,7 +4,7 @@ import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import type { Json } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { Muted, Panel, StatTile } from "./Panel"
+import { Bar, Muted, Panel, StatTile } from "./Panel"
 import { Segmented } from "./Segmented"
 import { euro, num, pad2, plural, type Req } from "./util"
 
@@ -341,6 +341,7 @@ export default function Trends({ req }: { req: Req }) {
   }
 
   const sum: Json = (trend && trend.summary) || {}
+  const loyalty: Json | null = (trend && trend.loyalty) || null
   const hasOrders = !!trend && num(sum.orders) > 0
   const isDefault = f.days === DEFAULT.days && !f.drink && !f.items && f.who === "all"
   const share = num(sum.memberShare) > 1 ? num(sum.memberShare) : num(sum.memberShare) * 100
@@ -459,6 +460,110 @@ export default function Trends({ req }: { req: Req }) {
 
       {hasOrders && trend && (
         <div id="trendBody" className="flex flex-col gap-4">
+          {loyalty && (
+            <div className="grid gap-4 lg:grid-cols-2">
+              <Panel
+                title="Loyalty P&L — Won vs. Given Away"
+                action={
+                  <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-emerald-800">
+                    {loyalty.roiMultiple != null ? `${num(loyalty.roiMultiple)}× return on giveaways` : "No giveaways yet"}
+                  </span>
+                }
+              >
+                <div id="loyaltyRoi" className="grid grid-cols-2 gap-3">
+                  <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
+                    <div className="text-xs font-bold tracking-wide text-emerald-900/75 uppercase">Won from members</div>
+                    <div className="mt-1 text-2xl font-black text-emerald-800 tabular-nums">
+                      +{euro(loyalty.memberRevenueCents)}
+                    </div>
+                    <div className="mt-1 text-xs text-emerald-900/75">
+                      {num(loyalty.memberOrders)} signed-in orders ({num(loyalty.uniqueMembers)} members)
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
+                    <div className="text-xs font-bold tracking-wide text-amber-900/75 uppercase">Free coffees given</div>
+                    <div className="mt-1 text-2xl font-black text-amber-900 tabular-nums">
+                      −{euro(loyalty.freeCoffeeCostCents)}
+                    </div>
+                    <div className="mt-1 text-xs text-amber-900/75">
+                      {num(loyalty.freeCoffeesCount)} free coffees redeemed
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border border-rose-500/25 bg-rose-500/10 p-4">
+                    <div className="text-xs font-bold tracking-wide text-rose-900/75 uppercase">Promo discounts</div>
+                    <div className="mt-1 text-2xl font-black text-rose-900 tabular-nums">
+                      −{euro(loyalty.promoDiscountCostCents)}
+                    </div>
+                    <div className="mt-1 text-xs text-rose-900/75">
+                      {num(loyalty.promoOrdersCount)} discounted orders
+                    </div>
+                  </div>
+                  <div className="rounded-2xl border bg-secondary/50 p-4">
+                    <div className="text-xs font-bold tracking-wide text-muted-foreground uppercase">Total giveaway cost</div>
+                    <div className="mt-1 text-2xl font-black tabular-nums">
+                      −{euro(loyalty.totalGiveawayCostCents)}
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">
+                      {num(loyalty.memberGrossCents) > 0
+                        ? `${Math.round((num(loyalty.totalGiveawayCostCents) / num(loyalty.memberGrossCents)) * 100)}% of member gross`
+                        : "0% of member gross"}
+                    </div>
+                  </div>
+                </div>
+              </Panel>
+
+              <Panel title="Logged-in Members vs. Walk-in Guests">
+                <div id="memberVsGuest" className="flex flex-col gap-3.5">
+                  {(() => {
+                    const totRev = Math.max(1, num(loyalty.memberRevenueCents) + num(loyalty.guestRevenueCents))
+                    const memPct = Math.round((num(loyalty.memberRevenueCents) / totRev) * 100)
+                    const guestPct = 100 - memPct
+                    return (
+                      <>
+                        <div>
+                          <div className="mb-1 flex justify-between text-sm">
+                            <span className="font-bold text-primary">Logged-in members ({num(loyalty.memberOrders)} orders)</span>
+                            <span className="font-extrabold tabular-nums">
+                              {euro(loyalty.memberRevenueCents)} ({memPct}%)
+                            </span>
+                          </div>
+                          <Bar pct={memPct} green />
+                        </div>
+                        <div>
+                          <div className="mb-1 flex justify-between text-sm">
+                            <span className="font-semibold text-muted-foreground">Walk-in guests ({num(loyalty.guestOrders)} orders)</span>
+                            <span className="font-bold text-muted-foreground tabular-nums">
+                              {euro(loyalty.guestRevenueCents)} ({guestPct}%)
+                            </span>
+                          </div>
+                          <Bar pct={guestPct} />
+                        </div>
+                        <div className="mt-1 grid grid-cols-3 gap-2.5 border-t pt-3 text-center">
+                          <div className="rounded-xl bg-secondary/50 p-2.5">
+                            <div className="text-lg font-black tabular-nums">{num(loyalty.avgOrdersPerMember)}×</div>
+                            <div className="text-[11px] font-semibold text-muted-foreground">Visits / member</div>
+                          </div>
+                          <div className="rounded-xl bg-secondary/50 p-2.5">
+                            <div className="text-lg font-black tabular-nums">
+                              {num(loyalty.uniqueMembers) > 0
+                                ? `${Math.round((num(loyalty.repeatMembers) / num(loyalty.uniqueMembers)) * 100)}%`
+                                : "0%"}
+                            </div>
+                            <div className="text-[11px] font-semibold text-muted-foreground">Repeat members</div>
+                          </div>
+                          <div className="rounded-xl bg-secondary/50 p-2.5">
+                            <div className="text-lg font-black tabular-nums">{euro(loyalty.avgSpendMemberCents)}</div>
+                            <div className="text-[11px] font-semibold text-muted-foreground">Avg member ticket</div>
+                          </div>
+                        </div>
+                      </>
+                    )
+                  })()}
+                </div>
+              </Panel>
+            </div>
+          )}
+
           <Panel title="At a glance">
             <div id="trendSummary" className="stats trend-stats grid grid-cols-2 gap-3.5 md:grid-cols-4">
               {tiles.map(([v, l]) => (

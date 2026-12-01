@@ -1,0 +1,43 @@
+name = "cf-coffee-stamp"
+main = "src/worker.ts"
+compatibility_date = "2025-11-01"
+compatibility_flags = ["nodejs_compat"]
+
+[vars]
+shop-name = "Roast & Ritual Coffee"
+stamps-required = "8"
+utc-offset-minutes = "60"
+opening-hour = "7"
+closing-hour = "18"
+demo-data = "on"
+SUPERADMIN_EMAIL = "superadmin@coffee.local"
+SUPERADMIN_PASSWORD = "superadmin-dev-password"
+
+[[durable_objects.bindings]]
+name = "COFFEE_SHOP"
+class_name = "CoffeeShopDO"
+
+[[durable_objects.bindings]]
+name = "PLATFORM"
+class_name = "PlatformDO"
+
+[[durable_objects.bindings]]
+name = "USER_SHARD"
+class_name = "UserShardDO"
+
+[[migrations]]
+tag = "v1"
+new_sqlite_classes = ["CoffeeShopDO"]
+
+[[migrations]]
+tag = "v2"
+new_sqlite_classes = ["PlatformDO"]
+
+[[migrations]]
+tag = "v3"
+new_sqlite_classes = ["UserShardDO"]
+
+[[rules]]
+type = "Text"
+globs = ["**/*.html"]
+fallthrough = true

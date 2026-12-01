@@ -1,5 +1,5 @@
 import { useRef, useState } from "react"
-import { Coffee, Leaf } from "lucide-react"
+import { Coffee, ExternalLink, Leaf, Share2 } from "lucide-react"
 import { toast } from "sonner"
 import { Button } from "@/components/ui/button"
 import { Checkbox } from "@/components/ui/checkbox"
@@ -49,6 +49,11 @@ function StateChip({ it }: { it: Json }) {
   }
 }
 
+function currentTenantSlug(): string {
+  const m = /(?:^|;\s*)cf_tenant=([^;]+)/.exec(document.cookie || "")
+  return m ? decodeURIComponent(m[1]) : "default"
+}
+
 const isoDay = (d: Date) => `${d.getFullYear()}-${pad2(d.getMonth() + 1)}-${pad2(d.getDate())}`
 
 function seasonDates(kind: string): [string, string] {
@@ -88,6 +93,7 @@ export default function MenuTab({ req }: { req: Req }) {
   const [items, setItems] = useState<Json[]>([])
   const [form, setForm] = useState<Form>(EMPTY)
   const [editId, setEditId] = useState<string | null>(null)
+  const [sharePath, setSharePath] = useState<string>(() => `/menu/${currentTenantSlug()}.html`)
   const [msg, setMsg] = useState<{ text: string; ok: boolean }>({ text: "", ok: false })
   const [ask, confirmNode] = useConfirm()
   const nameRef = useRef<HTMLInputElement>(null)
@@ -96,7 +102,8 @@ export default function MenuTab({ req }: { req: Req }) {
   const say = (text: string, ok = false) => setMsg({ text, ok })
 
   const load = async () => {
-    const r = await req("/api/menu/all")
+    const [r, sr] = await Promise.all([req("/api/menu/all"), req("/api/menu/share").catch(() => null)])
+    if (sr && sr.ok && sr.d?.path) setSharePath(sr.d.path)
     if (!r.ok) {
       setItems([])
       return say(r.status === 403 ? "The menu is for owners only." : "Could not load the menu. Try again.")
@@ -314,11 +321,37 @@ export default function MenuTab({ req }: { req: Req }) {
           </>
         }
         action={
-          <div className="menu-legend flex flex-wrap items-center gap-1 text-xs" aria-label="Legend">
-            <MChip kind="active">On the menu</MChip>
-            <MChip kind="in-season">🍂 Seasonal · in season</MChip>
-            <MChip kind="upcoming">Starts soon</MChip>
-            <MChip kind="hidden-c">Hidden / ended</MChip>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="menu-legend flex flex-wrap items-center gap-1 text-xs" aria-label="Legend">
+              <MChip kind="active">On the menu</MChip>
+              <MChip kind="in-season">🍂 Seasonal · in season</MChip>
+              <MChip kind="upcoming">Starts soon</MChip>
+              <MChip kind="hidden-c">Hidden / ended</MChip>
+            </div>
+            <Button
+              type="button"
+              variant="secondary"
+              size="sm"
+              className="rounded-lg"
+              onClick={async () => {
+                const url = `${location.origin}${sharePath}`
+                try {
+                  await navigator.clipboard?.writeText(url)
+                  toast("Shareable menu link copied")
+                } catch {
+                  toast(url)
+                }
+              }}
+            >
+              <Share2 className="mr-1.5 size-3.5" />
+              Share menu
+            </Button>
+            <Button asChild variant="outline" size="sm" className="rounded-lg">
+              <a href={sharePath} target="_blank" rel="noreferrer">
+                <ExternalLink className="mr-1.5 size-3.5" />
+                View
+              </a>
+            </Button>
           </div>
         }
       >

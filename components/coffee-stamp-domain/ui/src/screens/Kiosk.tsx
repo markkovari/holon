@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { call, ApiError, type Json } from "@/lib/api"
 import { cn } from "@/lib/utils"
-import { addUnit, bump, coffees, dropGone, editActive, first, remove, totals as calcTotals, usualPicks } from "./kiosk/cart"
+import { addUnit, bump, coffees, dropGone, editLine, first, remove, totals as calcTotals, usualPicks } from "./kiosk/cart"
 import ConfirmScreen from "./kiosk/ConfirmScreen"
 import InboxSheet from "./kiosk/InboxSheet"
 import MenuColumn from "./kiosk/MenuColumn"
@@ -37,6 +37,7 @@ export default function Kiosk() {
   const [card, setCard] = useState<Json | null>(null)
   const [offers, setOffers] = useState<Offer[]>([])
   const [orders, setOrders] = useState<Json[]>([])
+  const [globalOrders, setGlobalOrders] = useState<Json[]>([])
   const [unread, setUnread] = useState(0)
   const [sheet, setSheet] = useState(false)
   const [inbox, setInbox] = useState(false)
@@ -117,13 +118,14 @@ export default function Kiosk() {
     const [c, o, ord, inb] = await Promise.all([
       api("/api/me/card").catch(() => null),
       api<{ offers?: Offer[] }>("/api/me/offers").catch(() => ({ offers: [] as Offer[] })),
-      api<{ orders?: Json[] }>("/api/me/orders").catch(() => ({ orders: [] as Json[] })),
+      api<{ orders?: Json[]; globalOrders?: Json[] }>("/api/me/orders").catch(() => ({ orders: [] as Json[], globalOrders: [] as Json[] })),
       api<{ unread?: number }>("/api/me/inbox").catch(() => ({ unread: 0 })),
     ])
     if (!tokenRef.current) return
     setCard(c)
     setOffers(o.offers || [])
     setOrders(ord.orders || [])
+    setGlobalOrders(ord.globalOrders || [])
     setUnread(inb.unread || 0)
   }, [api])
 
@@ -153,6 +155,7 @@ export default function Kiosk() {
       setCard(null)
       setOffers([])
       setOrders([])
+      setGlobalOrders([])
       setUnread(0)
       setIdleNote("")
       setInbox(false)
@@ -232,15 +235,15 @@ export default function Kiosk() {
     setCart(r)
   }
   const onDrink = (name: string) => menu && apply(addUnit(cart, menu, name))
-  const onSize = (size: string) =>
+  const onSize = (i: number, size: string) =>
     apply(
-      editActive(cart, (n) => {
+      editLine(cart, i, (n) => {
         n.size = size
       }),
     )
-  const onMod = (m: string) =>
+  const onMod = (i: number, m: string) =>
     apply(
-      editActive(cart, (n) => {
+      editLine(cart, i, (n) => {
         n.mods = n.mods.includes(m) ? n.mods.filter((x) => x !== m) : [...n.mods, m]
       }),
     )
@@ -291,52 +294,79 @@ export default function Kiosk() {
 
   return (
     <div className="wrap mx-auto max-w-[1840px] px-4 pt-4 pb-10 select-none lg:px-10 lg:pt-7">
-      <header className="mb-6 flex items-center gap-4">
-        <div id="brand" className="flex flex-1 items-center gap-4 text-3xl font-extrabold tracking-tight lg:text-4xl">
-          <span className="grid size-14 place-items-center rounded-2xl bg-primary text-primary-foreground shadow-md" aria-hidden="true">
-            <Coffee className="size-7" />
-          </span>
-          <div>
-            <span id="shopName">{shopName}</span>
-            <small className="block text-base font-medium tracking-normal text-muted-foreground lg:text-lg">Tap a drink. That's it.</small>
-          </div>
-        </div>
-        {idleNote && (
-          <span id="idleNote" role="status" className="text-lg font-semibold text-amber-700">
-            {idleNote}
-          </span>
-        )}
-        {signedIn && (
-          <Button
-            id="inboxBtn"
-            variant="outline"
-            aria-label="Open your messages"
-            onClick={() => setInbox(true)}
-            className="hbtn relative h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
-          >
-            <Bell className="size-5" /> Messages
-            {unread > 0 && (
-              <span
-                id="inboxBadge"
-                aria-label="unread"
-                className="absolute -top-2 -right-1 grid h-8 min-w-8 place-items-center rounded-full bg-primary px-2 text-base font-extrabold text-primary-foreground shadow-md"
+      <header className="relative mb-7 overflow-hidden rounded-[2rem] bg-gradient-to-r from-[#26140d] via-[#3c2014] to-[#57301e] px-7 py-6 text-amber-50 shadow-xl lg:px-10 lg:py-8">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute -top-24 -right-24 size-80 rounded-full bg-amber-400/15 blur-3xl"
+        />
+        <div className="relative flex flex-wrap items-center justify-between gap-6">
+          <div id="brand" className="flex min-w-0 flex-1 items-center gap-5">
+            <span
+              className="grid size-20 shrink-0 place-items-center rounded-3xl border border-amber-200/25 bg-amber-400/15 text-amber-200 shadow-inner"
+              aria-hidden="true"
+            >
+              <Coffee className="size-10" />
+            </span>
+            <div className="min-w-0">
+              <div className="mb-1 flex flex-wrap items-center gap-2">
+                <span className="rounded-full bg-amber-400/20 px-3 py-0.5 text-xs font-extrabold tracking-widest text-amber-200 uppercase">
+                  Freshly brewed to order
+                </span>
+                <span className="rounded-full bg-white/10 px-3 py-0.5 text-xs font-bold text-amber-100/90">
+                  ☕ Collect {need} stamps anywhere → Free coffee
+                </span>
+              </div>
+              <h1
+                id="shopName"
+                className="truncate text-4xl leading-none font-black tracking-tight text-white lg:text-6xl"
               >
-                {unread}
+                {shopName}
+              </h1>
+              <p className="mt-1.5 text-base font-medium text-amber-100/80 lg:text-lg">
+                Tap a coffee below to customize size &amp; extras right in your order.
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-wrap items-center gap-3">
+            {idleNote && (
+              <span id="idleNote" role="status" className="rounded-full bg-amber-400/20 px-4 py-2 text-base font-bold text-amber-200">
+                {idleNote}
               </span>
             )}
-          </Button>
-        )}
-        {signedIn && (
-          <Button
-            id="signOutBtn"
-            variant="outline"
-            aria-label="Sign out"
-            onClick={() => signOut(false)}
-            className="hbtn h-16 rounded-full bg-card px-7 text-xl font-semibold shadow-md"
-          >
-            <LogOut className="size-5" /> Sign out
-          </Button>
-        )}
+            {signedIn && (
+              <Button
+                id="inboxBtn"
+                variant="outline"
+                aria-label="Open your messages"
+                onClick={() => setInbox(true)}
+                className="hbtn relative h-15 rounded-full border-white/25 bg-white/12 px-6 text-lg font-bold text-white shadow-md backdrop-blur hover:bg-white/20 hover:text-white"
+              >
+                <Bell className="size-5" /> Messages
+                {unread > 0 && (
+                  <span
+                    id="inboxBadge"
+                    aria-label="unread"
+                    className="absolute -top-2 -right-1 grid h-7 min-w-7 place-items-center rounded-full bg-amber-400 px-2 text-sm font-black text-stone-950 shadow-md"
+                  >
+                    {unread}
+                  </span>
+                )}
+              </Button>
+            )}
+            {signedIn && (
+              <Button
+                id="signOutBtn"
+                variant="outline"
+                aria-label="Sign out"
+                onClick={() => signOut(false)}
+                className="hbtn h-15 rounded-full border-white/25 bg-white/12 px-6 text-lg font-bold text-white shadow-md backdrop-blur hover:bg-white/20 hover:text-white"
+              >
+                <LogOut className="size-5" /> Sign out
+              </Button>
+            )}
+          </div>
+        </div>
       </header>
 
       <main className="grid items-start gap-9 lg:grid-cols-[minmax(0,1.55fr)_minmax(0,1fr)]">
@@ -345,14 +375,94 @@ export default function Kiosk() {
           cart={cart}
           usual={usual}
           onDrink={onDrink}
-          onSize={onSize}
-          onMod={onMod}
           onUsual={onUsual}
           menuError={menuError}
           onRetry={() => void loadMenu()}
         />
 
         <aside className="stack flex flex-col gap-5">
+          {signedIn && (
+            <Card id="signedIn" className="stack gap-3.5 p-5 shadow-lg">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div id="greeting" className="text-2xl font-extrabold">
+                  Hi {name || "there"} 👋
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-full bg-primary/10 px-2.5 py-1 text-xs font-extrabold text-primary">
+                    ☕ {have}/{need} stamps
+                  </span>
+                  {offers.length > 0 && (
+                    <span className="rounded-full bg-sky-500/15 px-2.5 py-1 text-xs font-extrabold text-sky-800">
+                      {offers.length} {offers.length === 1 ? "offer" : "offers"}
+                    </span>
+                  )}
+                  {Number(card?.global?.savedCents || 0) > 0 && (
+                    <span id="savedBadge" className="rounded-full bg-emerald-500/15 px-2.5 py-1 text-xs font-extrabold text-emerald-800">
+                      Saved €{(Number(card?.global?.savedCents || 0) / 100).toFixed(2)}
+                    </span>
+                  )}
+                </div>
+              </div>
+              {card && (
+                <div id="card">
+                  <div id="cardDots" aria-hidden="true" className="my-1.5 flex flex-wrap gap-2">
+                    {Array.from({ length: need }, (_, i) => (
+                      <span
+                        key={i}
+                        className={cn(
+                          "dot grid size-9 place-items-center rounded-full border-3 border-dashed border-border text-base shadow-xs",
+                          i < have && "on border-solid border-primary bg-accent shadow-sm",
+                        )}
+                      >
+                        {i < have ? "☕" : ""}
+                      </span>
+                    ))}
+                  </div>
+                  <div id="cardText" className="text-sm font-medium text-muted-foreground">
+                    {left > 0 ? `${left} more ${left === 1 ? "coffee" : "coffees"} at any café until a free one` : "Your next coffee is on us!"}
+                  </div>
+                  {freeVouchers.length > 0 && (
+                    <div id="voucherNote" className="mt-2.5 rounded-xl border border-emerald-500/50 bg-emerald-50 px-3.5 py-2.5 text-sm font-bold text-emerald-800 shadow-xs">
+                      🎁 Free coffee ready{freeVouchers.length > 1 ? ` (×${freeVouchers.length})` : ""}! Pick a drink and tap “Use my free coffee”.
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {globalOrders.length > 0 && (
+                <div id="passportHistory" className="border-t pt-2.5">
+                  <div className="mb-1.5 text-[11px] font-extrabold tracking-wider text-muted-foreground uppercase">
+                    Recent visits across cafés
+                  </div>
+                  <div className="flex flex-col gap-1.5">
+                    {globalOrders.slice(0, 2).map((o) => (
+                      <div key={String(o.id)} className="flex items-center justify-between gap-2 rounded-xl border bg-secondary/35 px-3 py-1.5 text-xs">
+                        <div className="min-w-0">
+                          <span className="font-bold">{String(o.shopName || o.shopSlug)}</span>
+                          <span className="text-muted-foreground"> · {String(o.summary || "Coffee")}</span>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          {o.freeCoffee ? (
+                            <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 font-extrabold text-emerald-800">
+                              FREE
+                            </span>
+                          ) : (
+                            <span className="font-bold tabular-nums">€{(Number(o.chargeCents || 0) / 100).toFixed(2)}</span>
+                          )}
+                          {o.approved && !o.freeCoffee && (
+                            <span className="rounded-full bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-bold text-amber-900">
+                              +1 ☕
+                            </span>
+                          )}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+            </Card>
+          )}
+
           <OrderPanel
             menu={menu}
             cart={cart}
@@ -369,6 +479,8 @@ export default function Kiosk() {
             onSelect={(i) => setCart((c) => ({ ...c, active: i }))}
             onBump={(i, by) => apply(bump(cart, i, by))}
             onRemove={(i) => setCart(remove(cart, i))}
+            onSize={onSize}
+            onMod={onMod}
             onOffer={(id) => {
               const on = promo === id
               setPromo(on ? null : id)
@@ -381,39 +493,6 @@ export default function Kiosk() {
             onOrder={() => void placeOrder()}
             onSignIn={() => setSheet(true)}
           />
-
-          {signedIn && (
-            <Card id="signedIn" className="stack gap-3 p-6 shadow-lg">
-              <div id="greeting" className="text-3xl font-extrabold">
-                Hi {name || "there"} 👋
-              </div>
-              {card && (
-                <div id="card">
-                  <div id="cardDots" aria-hidden="true" className="my-3 flex flex-wrap gap-2.5">
-                    {Array.from({ length: need }, (_, i) => (
-                      <span
-                        key={i}
-                        className={cn(
-                          "dot grid size-11 place-items-center rounded-full border-4 border-dashed border-border text-xl shadow-xs",
-                          i < have && "on border-solid border-primary bg-accent shadow-md",
-                        )}
-                      >
-                        {i < have ? "☕" : ""}
-                      </span>
-                    ))}
-                  </div>
-                  <div id="cardText" className="text-xl text-muted-foreground">
-                    {left > 0 ? `${left} more ${left === 1 ? "coffee" : "coffees"} until a free one` : "Your next coffee is on us!"}
-                  </div>
-                  {freeVouchers.length > 0 && (
-                    <div id="voucherNote" className="mt-4 rounded-2xl border border-emerald-500/50 bg-emerald-50 px-5 py-4 text-xl font-bold text-emerald-800 shadow-sm">
-                      🎁 You have a free coffee{freeVouchers.length > 1 ? ` (×${freeVouchers.length})` : ""}. Tap “Use my free coffee” when you order.
-                    </div>
-                  )}
-                </div>
-              )}
-            </Card>
-          )}
 
           {!signedIn && (
             <div id="signStrip">
