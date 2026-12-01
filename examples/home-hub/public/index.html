@@ -112,7 +112,8 @@
         const label = isBool ? (isOn ? "ON" : "OFF") : st?.tag === "numeric" ? `${st.val}${e.unitOfMeasurement || ""}` : st?.tag === "text" ? st.val : "—";
         const volAttr = e.current?.attributes?.find((a) => a.key === "volume");
         const volPct = volAttr ? volAttr.val?.val : null;
-        const batMatch = typeof label === "string" ? label.match(/(\d{1,3})%/) : null;
+        const isBattery = e.pluginId === "bluetooth-scanner" || e.entityId.includes("battery");
+        const batMatch = isBattery && typeof label === "string" ? label.match(/(\d{1,3})%/) : null;
         const batPct = batMatch ? Math.max(0, Math.min(100, Number(batMatch[1]))) : null;
         const batClass = batPct !== null ? (batPct <= 20 ? "low" : batPct <= 45 ? "mid" : "") : "";
         const badgeHtml =

@@ -162,11 +162,33 @@ async function lookupMdns(name, serviceType, timeoutMs = 1200) {
   }
 }
 
+async function scanHidBatteries() {
+  const map = new Map();
+  try {
+    const { stdout } = await execFileAsync("ioreg", ["-r", "-c", "AppleDeviceManagementHIDEventService", "-l"], {
+      timeout: 2000,
+    });
+    let currentProduct = null;
+    for (const line of String(stdout).split("\n")) {
+      const prod = line.match(/"Product"\s*=\s*"([^"]+)"/);
+      if (prod) currentProduct = prod[1].trim();
+      const bat = line.match(/"BatteryPercent"\s*=\s*(\d+)/);
+      if (bat && currentProduct) {
+        map.set(currentProduct.toLowerCase(), `${bat[1]}%`);
+      }
+    }
+  } catch {
+    // ignore
+  }
+  return map;
+}
+
 async function scanBluetooth() {
   try {
-    const { stdout } = await execFileAsync("system_profiler", ["SPBluetoothDataType", "-json"], {
-      timeout: 3000,
-    });
+    const [{ stdout }, hidBats] = await Promise.all([
+      execFileAsync("system_profiler", ["SPBluetoothDataType", "-json"], { timeout: 3000 }),
+      scanHidBatteries(),
+    ]);
     const json = JSON.parse(String(stdout));
     const bt = json?.SPBluetoothDataType?.[0];
     if (!bt) return [];
@@ -175,12 +197,27 @@ async function scanBluetooth() {
       if (!Array.isArray(arr)) return;
       for (const item of arr) {
         for (const [name, info] of Object.entries(item)) {
+          let battery =
+            info?.device_batteryLevelMain ??
+            info?.device_batteryLevel ??
+            info?.device_batteryLevelLeft ??
+            info?.device_batteryLevelRight ??
+            null;
+          if (!battery) {
+            const lower = name.toLowerCase();
+            for (const [prod, pct] of hidBats.entries()) {
+              if (lower.includes(prod) || prod.includes(lower)) {
+                battery = pct;
+                break;
+              }
+            }
+          }
           results.push({
             name,
             connected,
             address: info?.device_address ?? "",
             minorType: info?.device_minorType ?? "Bluetooth",
-            battery: info?.device_batteryLevelMain ?? null,
+            battery,
           });
         }
       }
