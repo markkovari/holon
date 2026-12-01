@@ -127,7 +127,7 @@ test("HTTP server serves clean dashboard UI, /api/states, and /api/scan", async 
     assert.match(await html.text(), /Home Hub/);
 
     const states = await (await fetch(`${base}/api/states`)).json();
-    assert.equal(states.entities.length, 0);
+    assert.ok(states.entities.some((e) => e.entityId === "sensor.outdoor_temperature"));
 
     const scan = await fetch(`${base}/api/scan`, { method: "POST" });
     assert.equal(scan.status, 200);

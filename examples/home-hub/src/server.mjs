@@ -7,6 +7,7 @@ import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
 import { castCommand } from "./cast.mjs";
 import { HomeHub } from "./hub.mjs";
+import { createWeatherPlugin } from "./weather.mjs";
 
 const execFileAsync = promisify(execFile);
 
@@ -23,9 +24,16 @@ export function createServer({ scanOnBoot = true } = {}) {
   });
 
   const castTargets = new Map();
+  const weatherPlugin = createWeatherPlugin();
+  hub.registerEntities(weatherPlugin.manifest().id, weatherPlugin.discover());
+
+  const refreshWeather = async () => {
+    const states = await weatherPlugin.poll();
+    hub.reportStates(weatherPlugin.manifest().id, states);
+  };
 
   const runScan = async () => {
-    const found = await scanLocalNetwork();
+    const [found] = await Promise.all([scanLocalNetwork(), refreshWeather()]);
     for (const [eid, target] of found.castTargets.entries()) {
       castTargets.set(eid, target);
     }
@@ -89,21 +97,31 @@ export function createServer({ scanOnBoot = true } = {}) {
       for await (const c of req) chunks.push(c);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
       const target = castTargets.get(body.entityId);
-      if (target && body.service === "volume_set") {
-        const lvl = body.params?.find((p) => p.key === "level")?.val?.val;
-        const vol = await castCommand(target.host, target.port, "set_volume", Number(lvl));
-        const pct = Math.round((vol?.level ?? Number(lvl)) * 100);
+      if (target && (body.service === "volume_set" || body.service === "volume_mute")) {
+        let vol;
+        if (body.service === "volume_mute") {
+          const muted = Boolean(body.params?.find((p) => p.key === "muted")?.val?.val);
+          vol = await castCommand(target.host, target.port, "set_mute", muted);
+        } else {
+          const lvl = body.params?.find((p) => p.key === "level")?.val?.val;
+          vol = await castCommand(target.host, target.port, "set_volume", Number(lvl));
+        }
+        const pct = Math.round((vol?.level ?? 0) * 100);
+        const isMuted = Boolean(vol?.muted);
         const next = {
           entityId: body.entityId,
-          state: { tag: "text", val: `vol ${pct}%` },
-          attributes: [{ key: "volume", val: { tag: "int-val", val: pct } }],
+          state: { tag: "text", val: isMuted ? `muted (${pct}%)` : `vol ${pct}%` },
+          attributes: [
+            { key: "volume", val: { tag: "int-val", val: pct } },
+            { key: "muted", val: { tag: "bool-val", val: isMuted } },
+          ],
           updatedAtMs: Date.now(),
         };
         hub.handleNatsMessage(`home.state.${body.entityId}`, {
           meta: { pluginId: "mdns-scanner", sentAtMs: Date.now() },
           state: next,
         });
-        eventLog.unshift({ ts: Date.now(), subject: `home.cmd.cast.volume_set`, payload: { entityId: body.entityId, level: pct } });
+        eventLog.unshift({ ts: Date.now(), subject: `home.cmd.cast.${body.service}`, payload: { entityId: body.entityId, level: pct, muted: isMuted } });
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ ok: true, state: next }));
         return;

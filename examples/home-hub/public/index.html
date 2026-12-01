@@ -158,6 +158,19 @@
       await refresh();
     };
 
+    window.setMute = async (entityId, muted) => {
+      await fetch("/api/services", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          entityId,
+          service: "volume_mute",
+          params: [{ key: "muted", val: { tag: "bool-val", val: muted } }],
+        }),
+      });
+      await refresh();
+    };
+
     document.getElementById("scanBtn").onclick = async () => {
       const btn = document.getElementById("scanBtn");
       btn.disabled = true;

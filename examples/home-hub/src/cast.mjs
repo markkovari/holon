@@ -87,6 +87,13 @@ export async function castCommand(host, port = 8009, action = "status", level = 
             payload: { type: "SET_VOLUME", volume: { level: clamped }, requestId: 1 },
           }),
         );
+      } else if (action === "set_mute" && typeof level === "boolean") {
+        sock.write(
+          encodeCastMessage({
+            namespace: "urn:x-cast:com.google.cast.receiver",
+            payload: { type: "SET_VOLUME", volume: { muted: level }, requestId: 1 },
+          }),
+        );
       } else {
         sock.write(
           encodeCastMessage({
