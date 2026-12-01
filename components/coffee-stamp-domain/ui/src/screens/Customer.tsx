@@ -206,15 +206,9 @@ export default function Customer() {
             </Button>
           </form>
 
-          <div className="flex items-center justify-center gap-4 text-sm font-semibold text-muted-foreground">
-            <a href="/" className="hover:text-foreground">
-              ← Cafés Map
-            </a>
-            <span>·</span>
-            <a href="/kiosk" className="hover:text-foreground">
-              Order at Kiosk →
-            </a>
-          </div>
+          <a href="/" className="text-center text-sm font-semibold text-muted-foreground hover:text-foreground">
+            ← Back to Cafés Map
+          </a>
         </Card>
       </div>
     )
@@ -244,9 +238,6 @@ export default function Customer() {
           <div className="flex flex-wrap items-center gap-2">
             <Button asChild variant="outline" className="rounded-full border-white/25 bg-white/12 text-white hover:bg-white/20 hover:text-white">
               <a href="/">Cafés Map</a>
-            </Button>
-            <Button asChild variant="outline" className="rounded-full border-white/25 bg-white/12 text-white hover:bg-white/20 hover:text-white">
-              <a href="/kiosk">Order at Kiosk</a>
             </Button>
             <Button
               variant="outline"

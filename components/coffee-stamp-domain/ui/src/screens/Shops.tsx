@@ -307,9 +307,9 @@ function ShopMap({
                   Directions
                 </Button>
               </a>
-              <a href={selectedShop.kioskUrl}>
+              <a href={selectedShop.menuUrl}>
                 <Button size="sm" className="gap-1.5">
-                  Open Kiosk
+                  View Menu
                   <ExternalLink className="size-3.5" />
                 </Button>
               </a>
@@ -515,7 +515,7 @@ export default function Shops() {
             <div>
               <h1 className="text-base font-bold leading-tight">Café Finder &amp; Deals</h1>
               <p className="text-xs text-muted-foreground">
-                Pick a coffee shop on the map to order at its kiosk
+                Find nearby cafés, active discounts, and today&apos;s menu
               </p>
             </div>
           </a>
@@ -548,12 +548,6 @@ export default function Shops() {
                 Sign in
               </Button>
             )}
-            <a href="/kiosk">
-              <Button variant="outline" size="sm" className="gap-1.5">
-                <Coffee className="size-3.5" />
-                Kiosk
-              </Button>
-            </a>
           </div>
         </div>
 
@@ -996,29 +990,20 @@ export default function Shops() {
 
                   {/* Actions */}
                   <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/60 pt-3">
-                    <div className="flex items-center gap-2">
-                      <a
-                        href={s.menuUrl}
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted"
-                      >
-                        Menu ({s.drinkCount})
-                      </a>
-                      <a
-                        href={mapsUrl(s)}
-                        target="_blank"
-                        rel="noreferrer"
-                        onClick={(e) => e.stopPropagation()}
-                        className="inline-flex items-center gap-1 rounded-md border border-border px-2.5 py-1.5 text-xs font-semibold hover:bg-muted"
-                      >
-                        <Navigation className="size-3" />
-                        Directions
-                      </a>
-                    </div>
-                    <a href={s.kioskUrl} onClick={(e) => e.stopPropagation()}>
+                    <a
+                      href={mapsUrl(s)}
+                      target="_blank"
+                      rel="noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      className="inline-flex items-center gap-1.5 rounded-md border border-border px-3 py-1.5 text-xs font-semibold hover:bg-muted"
+                    >
+                      <Navigation className="size-3.5" />
+                      Directions
+                    </a>
+                    <a href={s.menuUrl} onClick={(e) => e.stopPropagation()}>
                       <Button size="sm" className="gap-1.5">
-                        Open Kiosk
-                        <ExternalLink className="size-3.5" />
+                        <Coffee className="size-3.5" />
+                        View Menu ({s.drinkCount})
                       </Button>
                     </a>
                   </div>

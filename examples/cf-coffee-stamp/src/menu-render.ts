@@ -95,6 +95,7 @@ export function renderStaticMenuHtml(
   <meta property="og:title" content="${esc(title)}" />
   <meta property="og:description" content="${esc(desc)}" />
   <meta property="og:type" content="website" />
+  <link rel="canonical" href="/menu/${esc(slug)}.html" />
   <style>
     :root { font-family: ui-sans-serif, system-ui, -apple-system, sans-serif; color: #1c1917; background: #f6f3ee; }
     body { margin: 0; padding: 28px 16px 48px; }
@@ -125,8 +126,7 @@ export function renderStaticMenuHtml(
         <span>Today's Menu · Open ${esc(hours.open)}:00–${esc(hours.close)}:00</span>
         <span style="display:flex;gap:8px;flex-wrap:wrap;">
           <a class="cta" style="background:#e7e5e4;color:#1c1917;" href="/">Find Cafés</a>
-          <a class="cta" style="background:#e7e5e4;color:#1c1917;" href="/me">My Passport</a>
-          <a class="cta" href="/t/${esc(slug)}/kiosk">Order at Kiosk →</a>
+          <a class="cta" href="/me">My Passport</a>
         </span>
       </div>
     </header>
