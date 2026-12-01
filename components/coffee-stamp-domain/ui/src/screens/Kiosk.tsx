@@ -431,8 +431,11 @@ export default function Kiosk() {
 
               {globalOrders.length > 0 && (
                 <div id="passportHistory" className="border-t pt-2.5">
-                  <div className="mb-1.5 text-[11px] font-extrabold tracking-wider text-muted-foreground uppercase">
-                    Recent visits across cafés
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-extrabold tracking-wider text-muted-foreground uppercase">
+                    <span>Recent visits across cafés</span>
+                    <a href="/me" className="text-primary hover:underline">
+                      Full history →
+                    </a>
                   </div>
                   <div className="flex flex-col gap-1.5">
                     {globalOrders.slice(0, 2).map((o) => (

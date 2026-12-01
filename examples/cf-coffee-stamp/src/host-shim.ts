@@ -254,6 +254,130 @@ export function computeLoyaltyRoi(sql: SqlStorage, days = 7): LoyaltyRoi {
   };
 }
 
+export interface SegmentBucket {
+  orders: number;
+  coffees: number;
+  revenueCents: number;
+  discountCents: number;
+}
+
+export interface OrderSegments {
+  memberFull: SegmentBucket;
+  memberDiscounted: SegmentBucket;
+  memberFree: SegmentBucket;
+  guest: SegmentBucket;
+}
+
+function emptySegments(): OrderSegments {
+  return {
+    memberFull: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+    memberDiscounted: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+    memberFree: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+    guest: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+  };
+}
+
+export function enrichTrendsWithSegments(
+  sql: SqlStorage,
+  trend: Record<string, unknown>,
+  opts: { days: number; drink?: string; items?: string; who?: string },
+): Record<string, unknown> {
+  const days = Math.max(1, Math.min(90, opts.days || 7));
+  const offsetMins = Number(trend.utcOffsetMinutes ?? 0);
+  const nowSec = Number(nowSecs());
+  const localNowMs = (nowSec + offsetMins * 60) * 1000;
+  const localNowDate = new Date(localNowMs);
+  localNowDate.setUTCHours(0, 0, 0, 0);
+  const startLocalDayMs = localNowDate.getTime() - (days - 1) * 86400 * 1000;
+
+  const byHourMap = new Map<number, OrderSegments>();
+  const byDayMap = new Map<string, OrderSegments>();
+
+  const rows = sql.exec(`SELECT data FROM records WHERE collection = 'orders'`).toArray();
+  for (const r of rows) {
+    let o: Record<string, unknown>;
+    try {
+      o = JSON.parse(String(r.data));
+    } catch {
+      continue;
+    }
+    const placedAt = Number(o.placedAt ?? 0);
+    const localMs = (placedAt + offsetMins * 60) * 1000;
+    if (localMs < startLocalDayMs) continue;
+
+    const cardId = typeof o.cardId === "string" && o.cardId ? o.cardId : null;
+    if (opts.who === "member" && !cardId) continue;
+    if (opts.who === "guest" && cardId) continue;
+
+    const orderItems = Array.isArray(o.items) ? (o.items as Array<{ drink?: string; qty?: number }>) : [];
+    const totalCoffees = orderItems.reduce((a, it) => a + Number(it.qty ?? 1), 0) || Number(o.itemCount ?? 1);
+    if (opts.items === "1" && totalCoffees !== 1) continue;
+    if (opts.items === "2" && totalCoffees !== 2) continue;
+    if (opts.items === "3+" && totalCoffees < 3) continue;
+
+    let coffees = totalCoffees;
+    if (opts.drink) {
+      const match = orderItems.filter((it) => it.drink === opts.drink);
+      if (match.length === 0) continue;
+      coffees = match.reduce((a, it) => a + Number(it.qty ?? 1), 0);
+    }
+
+    const approved = o.purchaseApprovedAt !== null && o.purchaseApprovedAt !== undefined;
+    const priceCents = Number(o.priceCents ?? 0);
+    const discountCents = Number(o.discountCents ?? 0);
+    const chargeCents = approved ? Math.max(0, priceCents - discountCents) : 0;
+    const disc = approved ? discountCents : 0;
+    const isFree = Boolean(o.freeCoffee);
+
+    const key: keyof OrderSegments = !cardId
+      ? "guest"
+      : isFree
+        ? "memberFree"
+        : discountCents > 0
+          ? "memberDiscounted"
+          : "memberFull";
+
+    const d = new Date(localMs);
+    const hr = d.getUTCHours();
+    const dayStr = d.toISOString().slice(0, 10);
+
+    const hSeg = byHourMap.get(hr) ?? emptySegments();
+    hSeg[key].orders += 1;
+    hSeg[key].coffees += coffees;
+    hSeg[key].revenueCents += chargeCents;
+    hSeg[key].discountCents += disc;
+    byHourMap.set(hr, hSeg);
+
+    const dSeg = byDayMap.get(dayStr) ?? emptySegments();
+    dSeg[key].orders += 1;
+    dSeg[key].coffees += coffees;
+    dSeg[key].revenueCents += chargeCents;
+    dSeg[key].discountCents += disc;
+    byDayMap.set(dayStr, dSeg);
+  }
+
+  const byHour = Array.isArray(trend.byHour)
+    ? (trend.byHour as Array<Record<string, unknown>>).map((h) => ({
+        ...h,
+        segments: byHourMap.get(Number(h.hour)) ?? emptySegments(),
+      }))
+    : [];
+
+  const byDay = Array.isArray(trend.byDay)
+    ? (trend.byDay as Array<Record<string, unknown>>).map((dy) => ({
+        ...dy,
+        segments: byDayMap.get(String(dy.date)) ?? emptySegments(),
+      }))
+    : [];
+
+  return {
+    ...trend,
+    byHour,
+    byDay,
+    loyalty: computeLoyaltyRoi(sql, days),
+  };
+}
+
 export function getShopConfig(sql: SqlStorage): Record<string, string> {
   const rows = sql.exec(`SELECT key, value FROM shop_config`).toArray();
   const out: Record<string, string> = {};

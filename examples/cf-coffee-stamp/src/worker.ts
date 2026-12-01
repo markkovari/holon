@@ -13,6 +13,7 @@ import APP_HTML from "../../../components/coffee-stamp-domain/ui/dist/index.html
 import {
   computeLoyaltyRoi,
   createHostImports,
+  enrichTrendsWithSegments,
   getShopConfig,
   getStaticFile,
   hydrateUserSession,
@@ -180,7 +181,14 @@ export class CoffeeShopDO extends DurableObject<Env> {
     if (res.ok && request.method === "GET" && url.pathname === "/api/analytics/trends") {
       const days = Number(url.searchParams.get("days") ?? "7") || 7;
       const body = (await res.json()) as Record<string, unknown>;
-      return Response.json({ ...body, loyalty: computeLoyaltyRoi(this.ctx.storage.sql, days) });
+      return Response.json(
+        enrichTrendsWithSegments(this.ctx.storage.sql, body, {
+          days,
+          drink: url.searchParams.get("drink") || undefined,
+          items: url.searchParams.get("items") || undefined,
+          who: url.searchParams.get("who") || undefined,
+        }),
+      );
     }
     if (
       res.ok &&
@@ -667,6 +675,7 @@ export default {
         url.pathname === "/index.html" ||
         url.pathname === "/barista" ||
         url.pathname === "/owner" ||
+        url.pathname === "/me" ||
         /^\/m\/[^/]+$/.test(url.pathname))
     ) {
       return new Response(APP_HTML, {

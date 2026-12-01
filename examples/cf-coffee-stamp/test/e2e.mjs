@@ -40,6 +40,10 @@ test("coffee-stamp full e2e on Cloudflare Workers (DO SQLite)", async () => {
   assert.equal(ui.status, 200);
   assert.match(ui.text, /<html/i);
 
+  const mePage = await api("/me");
+  assert.equal(mePage.status, 200);
+  assert.match(mePage.text, /<html/i);
+
   // 2. Staff bootstrap (or already bootstrapped in persistent DO), then login
   const boot = await api("/api/staff/bootstrap", {
     method: "POST",
@@ -191,6 +195,8 @@ test("coffee-stamp full e2e on Cloudflare Workers (DO SQLite)", async () => {
   assert.ok(typeof trends.json.loyalty.memberRevenueCents === "number");
   assert.ok(typeof trends.json.loyalty.freeCoffeeCostCents === "number");
   assert.ok(typeof trends.json.loyalty.promoDiscountCostCents === "number");
+  assert.ok(Array.isArray(trends.json.byHour) && trends.json.byHour[0]?.segments?.memberFull);
+  assert.ok(Array.isArray(trends.json.byDay) && trends.json.byDay[0]?.segments?.guest);
 });
 
 test("multi-tenancy isolation and superadmin impersonation", async () => {
