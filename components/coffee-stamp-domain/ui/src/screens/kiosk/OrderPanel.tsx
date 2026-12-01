@@ -4,7 +4,8 @@ import { Card } from "@/components/ui/card"
 import { Input } from "@/components/ui/input"
 import { eur } from "@/lib/format"
 import { cn } from "@/lib/utils"
-import { first, unitPrice } from "./cart"
+import { unitPrice } from "./cart"
+import { CoffeeCup } from "./CoffeeCup"
 import { IdentityBanner } from "./shared"
 import type { CartState, Menu, Offer } from "./types"
 
@@ -52,25 +53,25 @@ export default function OrderPanel({
   const n = coffeeCount
   return (
     <Card id="cart" className="stack gap-4 p-6 shadow-lg lg:sticky lg:top-5">
-      <IdentityBanner
-        id="banner"
-        member={signedInAs !== null}
-        title={signedInAs !== null ? `Signed in as ${first(signedInAs) || "you"} ★` : "Guest"}
-        sub={signedInAs !== null ? "stamps · offers · free coffee" : "no stamps or offers. Sign in to collect"}
-        action={
-          signedInAs === null && (
-            <Button id="bannerSignIn" onClick={onSignIn} className="h-14 rounded-full px-6 text-lg font-extrabold shadow-md">
+      {signedInAs === null && (
+        <IdentityBanner
+          id="banner"
+          member={false}
+          title="Guest"
+          sub="Sign in to collect stamps & offers"
+          action={
+            <Button id="bannerSignIn" onClick={onSignIn} className="h-14 rounded-full px-7 text-xl font-extrabold shadow-md">
               Sign in
             </Button>
-          )
-        }
-      />
-      <div id="summary" aria-live="polite" className={cn("min-h-9 text-2xl font-bold", n > 0 ? "has text-foreground" : "text-muted-foreground")}>
-        {n ? `${n} ${n === 1 ? "coffee" : "coffees"}` : "Pick a drink to start"}
+          }
+        />
+      )}
+      <div id="summary" aria-live="polite" className={cn("min-h-8 text-2xl font-extrabold", n > 0 ? "has text-foreground" : "text-muted-foreground")}>
+        {n ? `Your order · ${n} ${n === 1 ? "coffee" : "coffees"}` : "Tap a coffee to start"}
       </div>
 
       {cart.lines.length > 0 && menu && (
-        <div id="cartLines" role="list" aria-label="Your order" className="grid max-h-[36vh] gap-2.5 overflow-auto p-1">
+        <div id="cartLines" role="list" aria-label="Your order" className="grid max-h-[34vh] gap-2.5 overflow-auto p-1">
           {cart.lines.map((l, i) => (
             <div
               key={i}
@@ -80,8 +81,9 @@ export default function OrderPanel({
               onClick={(e) => {
                 if (!(e.target as HTMLElement).closest("button")) onSelect(i)
               }}
-              className="line grid cursor-pointer grid-cols-1 items-center gap-2 rounded-2xl border-2 border-transparent bg-secondary py-2.5 pr-3 pl-4 shadow-sm transition-shadow aria-[current=true]:border-primary aria-[current=true]:bg-card aria-[current=true]:shadow-md sm:grid-cols-[minmax(0,1fr)_auto]"
+              className="line grid cursor-pointer grid-cols-1 items-center gap-3 rounded-2xl border-2 border-transparent bg-secondary py-3 pr-3 pl-4 shadow-sm transition-shadow aria-[current=true]:border-primary aria-[current=true]:bg-card aria-[current=true]:shadow-md sm:grid-cols-[auto_minmax(0,1fr)_auto]"
             >
+              <CoffeeCup drink={l.drink} className="size-12" />
               <div>
                 <b className="block text-xl leading-tight">{l.drink}</b>
                 <small className="block text-base font-medium text-muted-foreground">
@@ -121,11 +123,13 @@ export default function OrderPanel({
         />
       )}
 
-      {offers.length > 0 && (
+      {cart.lines.length > 0 && offers.length > 0 && (
         <div id="offersWrap">
-          <h2 className="mb-2 text-lg font-bold tracking-widest text-primary uppercase">Your offers</h2>
-          <div id="offers" className="row flex flex-wrap gap-3">
-            {offers.map((o) => (
+          <div className="mb-1.5 text-xs font-extrabold tracking-wider text-muted-foreground uppercase">
+            Apply a discount
+          </div>
+          <div id="offers" className="row flex flex-wrap gap-2">
+            {offers.slice(0, 3).map((o) => (
               <button
                 key={o.id}
                 type="button"
@@ -133,9 +137,10 @@ export default function OrderPanel({
                 aria-pressed={o.id === promo}
                 aria-label={`${o.title}, use ${o.percentOff} percent off`}
                 onClick={() => onOffer(o.id)}
-                className="offer lift min-h-[68px] rounded-2xl border-2 border-emerald-500/50 bg-emerald-50 px-6 text-xl font-semibold text-emerald-800 shadow-md aria-pressed:border-emerald-600 aria-pressed:bg-emerald-600 aria-pressed:text-white"
+                className="offer lift flex items-center gap-1.5 rounded-xl border-2 border-emerald-500/40 bg-emerald-50 px-3.5 py-2 text-sm font-bold text-emerald-900 shadow-xs aria-pressed:border-emerald-600 aria-pressed:bg-emerald-600 aria-pressed:text-white"
               >
-                Use −{o.percentOff}%<small className="text-base font-medium opacity-80"> {o.title}</small>
+                <span>−{o.percentOff}%</span>
+                <span className="font-medium opacity-85">{o.title}</span>
               </button>
             ))}
           </div>

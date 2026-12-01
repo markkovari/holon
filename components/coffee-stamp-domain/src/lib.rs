@@ -133,6 +133,7 @@ fn emit_event(kind: &str, distinct_id: &str, summary: String, props: Vec<(&str, 
     let json = serde_json::to_string(&ev).unwrap_or_default();
     let _ = bus::publish(EVENT_TOPIC, json.as_bytes());
     let _ = records::create("events", &json, &["kind".to_string()]);
+    drain_analytics_consumer();
 }
 
 /// Pulls unacked events from `event:bus` for `analytics-projector`, ingests them into
@@ -243,7 +244,6 @@ impl Guest for Component {
             (Method::Get, ["api", "promos"]) => shop::list_promos(&request),
             (Method::Post, ["api", "promos", id, "send"]) => shop::send_promo(&request, id),
             (Method::Post, ["api", "promos", id, "end"]) => shop::end_promo(&request, id),
-            (Method::Post, ["api", "tick"]) => tick_consumers(),
             _ => json_err(404, "not_found"),
         }
     }
@@ -374,20 +374,6 @@ fn list_orders() -> Result<Response, ErrorCode> {
             },
             "avgPrepSecs": timings.avg_prep_secs,
             "stateTimings": timings,
-        }),
-    )
-}
-
-fn tick_consumers() -> Result<Response, ErrorCode> {
-    let processed = drain_analytics_consumer();
-    let pending = bus::pending(EVENT_TOPIC, ANALYTICS_GROUP).unwrap_or(0);
-    json_ok(
-        200,
-        serde_json::json!({
-            "processed": processed,
-            "pending": pending,
-            "topic": EVENT_TOPIC,
-            "group": ANALYTICS_GROUP,
         }),
     )
 }

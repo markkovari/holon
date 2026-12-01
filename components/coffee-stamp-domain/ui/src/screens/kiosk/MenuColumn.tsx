@@ -2,9 +2,10 @@ import { Badge } from "@/components/ui/badge"
 import { eur } from "@/lib/format"
 import { cn } from "@/lib/utils"
 import { activeLine, shortDate, unitPrice } from "./cart"
+import { CoffeeCup } from "./CoffeeCup"
 import type { CartState, Line, Menu } from "./types"
 
-const pill = "min-h-[60px] rounded-2xl border-2 bg-card px-5 text-xl font-semibold whitespace-nowrap shadow-sm transition-all"
+const pill = "min-h-[68px] rounded-2xl border-2 bg-card px-6 text-xl font-bold whitespace-nowrap shadow-sm transition-all"
 const pillOn = "border-primary bg-primary text-primary-foreground shadow-md"
 const pillOff = "border-border hover:border-primary/50 hover:shadow-md"
 
@@ -105,24 +106,27 @@ export default function MenuColumn({
                       aria-pressed={!!act && act.drink === d.name}
                       onClick={() => onDrink(d.name)}
                       className={cn(
-                        "drink lift flex min-h-[118px] flex-col gap-1 rounded-3xl border-2 bg-card px-5 py-4 text-left shadow-md",
+                        "drink lift flex min-h-[136px] items-center gap-4 rounded-3xl border-2 bg-card px-5 py-4 text-left shadow-md",
                         "aria-pressed:border-primary aria-pressed:bg-accent aria-pressed:shadow-lg",
                       )}
                     >
-                      <b className="text-2xl leading-tight [overflow-wrap:anywhere]">{d.name}</b>
-                      {d.description && (
-                        <em className="desc line-clamp-2 text-base leading-snug font-normal text-muted-foreground not-italic">
-                          {d.description}
-                        </em>
-                      )}
-                      <span className="foot mt-auto flex flex-wrap items-center justify-between gap-2">
-                        <span className="price text-2xl font-bold text-primary">{eur(d.priceCents)}</span>
-                        {d.seasonal && (
-                          <Badge className="badge h-auto rounded-full border border-amber-600/40 bg-amber-100 px-2.5 py-0.5 text-sm font-bold text-amber-900">
-                            🍂 Seasonal{d.until ? ` · until ${shortDate(d.until)}` : ""}
-                          </Badge>
+                      <CoffeeCup drink={d.name} className="size-16" />
+                      <div className="flex min-w-0 flex-1 flex-col gap-1">
+                        <b className="text-2xl leading-tight [overflow-wrap:anywhere]">{d.name}</b>
+                        {d.description && (
+                          <em className="desc line-clamp-2 text-base leading-snug font-normal text-muted-foreground not-italic">
+                            {d.description}
+                          </em>
                         )}
-                      </span>
+                        <span className="foot mt-1 flex flex-wrap items-center justify-between gap-2">
+                          <span className="price text-2xl font-black text-primary">{eur(d.priceCents)}</span>
+                          {d.seasonal && (
+                            <Badge className="badge h-auto rounded-full border border-amber-600/40 bg-amber-100 px-2.5 py-0.5 text-sm font-bold text-amber-900">
+                              🍂 Seasonal{d.until ? ` · until ${shortDate(d.until)}` : ""}
+                            </Badge>
+                          )}
+                        </span>
+                      </div>
                     </button>
                   ))}
               </div>

@@ -1,0 +1,19 @@
+{
+  "name": "cf-coffee-stamp",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "transpile": "jco transpile ../../components/target/wasm32-wasip2/release/coffee_stamp_domain.wasm -o src/gen --instantiation async --no-wasi-shim --no-nodejs-compat --quiet",
+    "dev": "wrangler dev",
+    "test": "node --test test/e2e.mjs",
+    "typecheck": "tsc --noEmit"
+  },
+  "devDependencies": {
+    "@cloudflare/workers-types": "^4.20251101.0",
+    "typescript": "^5.7.2"
+  },
+  "dependencies": {
+    "uqr": "^0.1.3"
+  }
+}
