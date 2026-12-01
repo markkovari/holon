@@ -1,6 +1,7 @@
 import http from "node:http";
 import fs from "node:fs";
 import path from "node:path";
+import dgram from "node:dgram";
 import { execFile } from "node:child_process";
 import { promisify } from "node:util";
 import { fileURLToPath } from "node:url";
@@ -109,6 +110,90 @@ async function browseMdns(serviceType, domainHint, timeoutMs = 1200) {
   }
 }
 
+async function scanBluetooth() {
+  try {
+    const { stdout } = await execFileAsync("system_profiler", ["SPBluetoothDataType", "-json"], {
+      timeout: 3000,
+    });
+    const json = JSON.parse(String(stdout));
+    const bt = json?.SPBluetoothDataType?.[0];
+    if (!bt) return [];
+    const results = [];
+    const addGroup = (arr, connected) => {
+      if (!Array.isArray(arr)) return;
+      for (const item of arr) {
+        for (const [name, info] of Object.entries(item)) {
+          results.push({
+            name,
+            connected,
+            address: info?.device_address ?? "",
+            minorType: info?.device_minorType ?? "Bluetooth",
+            battery: info?.device_batteryLevelMain ?? null,
+          });
+        }
+      }
+    };
+    addGroup(bt.device_connected, true);
+    addGroup(bt.device_not_connected, false);
+    return results;
+  } catch {
+    return [];
+  }
+}
+
+async function scanSsdp(timeoutMs = 1200) {
+  return new Promise((resolve) => {
+    const found = new Map();
+    const sock = dgram.createSocket("udp4");
+    const timer = setTimeout(() => {
+      try {
+        sock.close();
+      } catch {}
+      resolve([...found.values()]);
+    }, timeoutMs);
+
+    sock.on("error", () => {
+      clearTimeout(timer);
+      try {
+        sock.close();
+      } catch {}
+      resolve([]);
+    });
+
+    sock.on("message", (msg, rinfo) => {
+      const text = msg.toString("utf8");
+      const server = text.match(/^SERVER:\s*(.+)$/im)?.[1]?.trim() ?? "";
+      const st = text.match(/^ST:\s*(.+)$/im)?.[1]?.trim() ?? "";
+      if (!found.has(rinfo.address)) {
+        found.set(rinfo.address, { ip: rinfo.address, server, st });
+      }
+    });
+
+    const probe = Buffer.from(
+      [
+        "M-SEARCH * HTTP/1.1",
+        "HOST: 239.255.255.250:1900",
+        'MAN: "ssdp:discover"',
+        "MX: 1",
+        "ST: ssdp:all",
+        "",
+        "",
+      ].join("\r\n"),
+    );
+    sock.bind(0, () => {
+      try {
+        sock.send(probe, 0, probe.length, 1900, "239.255.255.250");
+      } catch {
+        clearTimeout(timer);
+        try {
+          sock.close();
+        } catch {}
+        resolve([]);
+      }
+    });
+  });
+}
+
 async function scanLocalNetwork() {
   const mdnsTypes = [
     ["_hap._tcp", "switch", "HomeKit"],
@@ -117,8 +202,20 @@ async function scanLocalNetwork() {
     ["_airplay._tcp", "media-player", "AirPlay"],
     ["_hue._tcp", "light", "Philips Hue"],
     ["_sonos._tcp", "media-player", "Sonos"],
+    ["_esphomelib._tcp", "sensor", "ESPHome"],
+    ["_shelly._tcp", "switch", "Shelly"],
+    ["_spotify-connect._tcp", "media-player", "Spotify"],
+    ["_home-assistant._tcp", "sensor", "Home Assistant"],
+    ["_ipp._tcp", "switch", "Printer"],
   ];
-  const mdnsBatches = await Promise.all(mdnsTypes.map(([t, d, lbl]) => browseMdns(t, d).then((r) => r.map((x) => ({ ...x, label: lbl })))));
+  const [mdnsBatches, btDevices, ssdpDevices] = await Promise.all([
+    Promise.all(
+      mdnsTypes.map(([t, d, lbl]) => browseMdns(t, d).then((r) => r.map((x) => ({ ...x, label: lbl })))),
+    ),
+    scanBluetooth(),
+    scanSsdp(),
+  ]);
+
   const devices = [];
   const seen = new Set();
   for (const batch of mdnsBatches) {
@@ -138,30 +235,73 @@ async function scanLocalNetwork() {
     // ignore
   }
 
-  const entities = devices.map((d) => {
-    const slug = d.name.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 36) || "device";
-    const entityId = `${d.domain}.${slug}`;
-    return {
+  const entities = [];
+  const states = [];
+  const now = Date.now();
+  const toSlug = (s) => s.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_|_$/g, "").slice(0, 36) || "device";
+
+  for (const d of devices) {
+    const entityId = `${d.domain}.${toSlug(d.name)}`;
+    entities.push({
       entityId,
       domain: d.domain,
       name: `${d.name} (${d.label})`,
-      area: "LAN Discovered",
+      area: "LAN / mDNS",
       supportedFeatures: [],
-    };
-  });
+    });
+    states.push({
+      entityId,
+      state: { tag: "text", val: "online" },
+      attributes: [],
+      updatedAtMs: now,
+    });
+  }
 
-  const states = entities.map((e) => ({
-    entityId: e.entityId,
-    state: { tag: "text", val: "online" },
-    attributes: [],
-    updatedAtMs: Date.now(),
-  }));
+  for (const b of btDevices) {
+    const entityId = `sensor.bt_${toSlug(b.name)}`;
+    entities.push({
+      entityId,
+      domain: "sensor",
+      name: `${b.name} (Bluetooth)`,
+      area: "Bluetooth",
+      supportedFeatures: [],
+    });
+    states.push({
+      entityId,
+      state: { tag: "text", val: b.connected ? (b.battery ? `connected · ${b.battery}` : "connected") : "paired" },
+      attributes: [],
+      updatedAtMs: now,
+    });
+  }
+
+  for (const s of ssdpDevices) {
+    const entityId = `switch.upnp_${toSlug(s.ip)}`;
+    entities.push({
+      entityId,
+      domain: "switch",
+      name: `${s.server || s.ip} (UPnP)`,
+      area: "LAN / UPnP",
+      supportedFeatures: [],
+    });
+    states.push({
+      entityId,
+      state: { tag: "text", val: "online" },
+      attributes: [],
+      updatedAtMs: now,
+    });
+  }
 
   return {
     devices,
     entities,
     states,
-    sources: { mdnsServicesChecked: mdnsTypes.length, mdnsFound: devices.length, arpNeighbors: arpCount },
+    sources: {
+      mdnsServicesChecked: mdnsTypes.length,
+      mdnsFound: devices.length,
+      bluetoothFound: btDevices.length,
+      ssdpFound: ssdpDevices.length,
+      arpNeighbors: arpCount,
+    },
   };
 }
 
