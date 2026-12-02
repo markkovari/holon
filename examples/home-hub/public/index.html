@@ -67,32 +67,63 @@
       </div>
     </header>
 
-    <section>
-      <div id="entities" class="grid"></div>
+    <section class="card" style="border-color: var(--accent);">
+      <div class="row" style="align-items:center;">
+        <div>
+          <strong style="font-size:1.05rem;">⚡ Automations &amp; Schedules</strong>
+          <div class="sub">Time-of-day schedules, intervals, state triggers, and optional conditions</div>
+        </div>
+        <div class="row" style="flex:0 0 auto;flex-wrap:wrap;">
+          <button type="button" id="presetSunriseBtn">☀️ Sunrise → Alarm</button>
+          <button type="button" id="presetMorningBtn">⏰ 07:00 Morning</button>
+          <button type="button" id="presetNightBtn">🌙 22:00 Mute</button>
+        </div>
+      </div>
+
+      <form id="autoForm" style="display:grid;gap:10px;padding:12px;border-radius:12px;border:1px solid var(--border);background:var(--bg);">
+        <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center;">
+          <input id="autoName" placeholder="Rule name (e.g. 07:00 Morning Alarm)" required style="flex:1;min-width:190px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)" />
+          <select id="autoTriggerKind" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+            <option value="time">Trigger: Daily at time</option>
+            <option value="interval">Trigger: Every N mins</option>
+            <option value="state">Trigger: Entity state</option>
+          </select>
+          <input id="autoTimeAt" type="time" value="07:00" style="padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)" />
+          <input id="autoIntervalMins" type="number" min="1" max="1440" value="30" style="display:none;width:90px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)" />
+          <select id="autoTriggerEntity" style="display:none;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)"></select>
+          <select id="autoTriggerState" style="display:none;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+            <option value="on">becomes ON</option>
+            <option value="off">becomes OFF</option>
+          </select>
+        </div>
+
+        <div class="row" style="flex-wrap:wrap;gap:8px;align-items:center;">
+          <span class="sub">Condition:</span>
+          <select id="autoCondKind" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+            <option value="none">Always run</option>
+            <option value="time_window">Only between times</option>
+            <option value="entity_on">Only if Daylight is ON</option>
+          </select>
+          <input id="autoCondAfter" type="time" value="06:00" style="display:none;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)" />
+          <input id="autoCondBefore" type="time" value="22:00" style="display:none;padding:6px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)" />
+          <span class="sub">Action:</span>
+          <select id="autoActionEntity" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)"></select>
+          <select id="autoActionService" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--card);color:var(--fg)">
+            <option value="alarm_chime">Play Alarm / Chime</option>
+            <option value="volume_set">Set Volume 65%</option>
+            <option value="volume_mute">Mute</option>
+            <option value="turn_on">Turn On</option>
+            <option value="turn_off">Turn Off</option>
+          </select>
+          <button type="submit" class="primary">Add Rule</button>
+        </div>
+      </form>
+
+      <div id="automationsList" style="display:grid;gap:8px;"></div>
     </section>
 
-    <section class="card">
-      <div class="row">
-        <div><strong>Automations</strong><div class="sub">Trigger → Action rules</div></div>
-        <button type="button" id="presetSunriseBtn">☀️ Sunrise → Alarm Preset</button>
-      </div>
-      <form id="autoForm" class="row" style="flex-wrap:wrap;gap:8px;">
-        <input id="autoName" placeholder="Rule name (e.g. Sunrise Alarm)" required style="flex:1;min-width:160px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)" />
-        <select id="autoTriggerEntity" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)"></select>
-        <select id="autoTriggerState" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)">
-          <option value="on">becomes ON</option>
-          <option value="off">becomes OFF</option>
-        </select>
-        <select id="autoActionEntity" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)"></select>
-        <select id="autoActionService" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)">
-          <option value="alarm_chime">Play Alarm / Chime</option>
-          <option value="volume_set">Set Volume 65%</option>
-          <option value="turn_on">Turn On</option>
-          <option value="turn_off">Turn Off</option>
-        </select>
-        <button type="submit" class="primary">Add Rule</button>
-      </form>
-      <div id="automationsList" style="display:grid;gap:8px;"></div>
+    <section>
+      <div id="entities" class="grid"></div>
     </section>
 
     <section class="card">
@@ -174,11 +205,24 @@
       for (const a of data.automations || []) {
         const row = document.createElement("div");
         row.className = "row";
-        row.style.cssText = "padding:8px 10px;border:1px solid var(--border);border-radius:10px;align-items:center;";
+        row.style.cssText = `padding:10px 12px;border:1px solid var(--border);border-radius:10px;align-items:center;opacity:${a.enabled === false ? 0.55 : 1};`;
         const act = a.actions?.[0];
+        const trigText =
+          a.trigger?.kind === "time"
+            ? `Daily at ${a.trigger.at}`
+            : a.trigger?.kind === "interval"
+              ? `Every ${a.trigger.minutes}m`
+              : `When ${a.trigger?.entityId} → ${a.trigger?.to?.val ? "ON" : "OFF"}`;
+        const condText = a.conditions?.length
+          ? ` · if ${a.conditions.map((c) => (c.kind === "time_window" ? `${c.after}–${c.before}` : `${c.entityId}=${c.is}`)).join(", ")}`
+          : "";
         row.innerHTML = `
-          <div><strong>${a.name}</strong><div class="sub">When ${a.trigger?.entityId} → ${a.trigger?.to?.val ? "ON" : "OFF"} · Run ${act?.service} on ${act?.entityId}</div></div>
+          <div>
+            <strong>${a.name}</strong>
+            <div class="sub">${trigText}${condText} → ${act?.service} on ${act?.entityId}${a.lastRunAt ? ` · Last: ${new Date(a.lastRunAt).toLocaleTimeString()}` : ""}</div>
+          </div>
           <div class="row" style="flex:0 0 auto;">
+            <button type="button" onclick="toggleAuto('${a.id}')">${a.enabled === false ? "Enable" : "Pause"}</button>
             <button type="button" onclick="runAuto('${a.id}')">Run now</button>
             <button type="button" onclick="delAuto('${a.id}')">Delete</button>
           </div>
@@ -222,6 +266,26 @@
       await refresh();
     };
 
+    const syncTriggerInputs = () => {
+      const k = document.getElementById("autoTriggerKind").value;
+      document.getElementById("autoTimeAt").style.display = k === "time" ? "" : "none";
+      document.getElementById("autoIntervalMins").style.display = k === "interval" ? "" : "none";
+      document.getElementById("autoTriggerEntity").style.display = k === "state" ? "" : "none";
+      document.getElementById("autoTriggerState").style.display = k === "state" ? "" : "none";
+    };
+    const syncCondInputs = () => {
+      const c = document.getElementById("autoCondKind").value;
+      document.getElementById("autoCondAfter").style.display = c === "time_window" ? "" : "none";
+      document.getElementById("autoCondBefore").style.display = c === "time_window" ? "" : "none";
+    };
+    document.getElementById("autoTriggerKind").onchange = syncTriggerInputs;
+    document.getElementById("autoCondKind").onchange = syncCondInputs;
+
+    window.toggleAuto = async (id) => {
+      await fetch(`/api/automations/${encodeURIComponent(id)}/toggle`, { method: "POST" });
+      await refresh();
+    };
+
     window.runAuto = async (id) => {
       await fetch(`/api/automations/${encodeURIComponent(id)}/run`, { method: "POST" });
       await refresh();
@@ -232,35 +296,76 @@
       await refresh();
     };
 
+    const pickCastTarget = () => {
+      const act = document.getElementById("autoActionEntity");
+      const castOpt = [...act.options].find((o) => o.value.startsWith("media_player."));
+      if (castOpt) act.value = castOpt.value;
+    };
+
     document.getElementById("presetSunriseBtn").onclick = () => {
       document.getElementById("autoName").value = "Sunrise → Alarm on Office Display";
+      document.getElementById("autoTriggerKind").value = "state";
+      syncTriggerInputs();
       const trig = document.getElementById("autoTriggerEntity");
       if ([...trig.options].some((o) => o.value === "binary_sensor.daylight")) {
         trig.value = "binary_sensor.daylight";
       }
       document.getElementById("autoTriggerState").value = "on";
-      const act = document.getElementById("autoActionEntity");
-      const castOpt = [...act.options].find((o) => o.value.startsWith("media_player."));
-      if (castOpt) act.value = castOpt.value;
+      pickCastTarget();
       document.getElementById("autoActionService").value = "alarm_chime";
+    };
+
+    document.getElementById("presetMorningBtn").onclick = () => {
+      document.getElementById("autoName").value = "07:00 Morning Volume";
+      document.getElementById("autoTriggerKind").value = "time";
+      document.getElementById("autoTimeAt").value = "07:00";
+      syncTriggerInputs();
+      pickCastTarget();
+      document.getElementById("autoActionService").value = "volume_set";
+    };
+
+    document.getElementById("presetNightBtn").onclick = () => {
+      document.getElementById("autoName").value = "22:00 Night Mute";
+      document.getElementById("autoTriggerKind").value = "time";
+      document.getElementById("autoTimeAt").value = "22:00";
+      syncTriggerInputs();
+      pickCastTarget();
+      document.getElementById("autoActionService").value = "volume_mute";
     };
 
     document.getElementById("autoForm").onsubmit = async (ev) => {
       ev.preventDefault();
       const name = document.getElementById("autoName").value.trim();
-      const entityId = document.getElementById("autoTriggerEntity").value;
-      const toOn = document.getElementById("autoTriggerState").value === "on";
+      const kind = document.getElementById("autoTriggerKind").value;
+      const trigger =
+        kind === "time"
+          ? { kind: "time", at: document.getElementById("autoTimeAt").value || "07:00" }
+          : kind === "interval"
+            ? { kind: "interval", minutes: Number(document.getElementById("autoIntervalMins").value || 30) }
+            : {
+                kind: "state",
+                entityId: document.getElementById("autoTriggerEntity").value,
+                to: { tag: "on-off", val: document.getElementById("autoTriggerState").value === "on" },
+              };
+      const condKind = document.getElementById("autoCondKind").value;
+      const conditions =
+        condKind === "time_window"
+          ? [{ kind: "time_window", after: document.getElementById("autoCondAfter").value, before: document.getElementById("autoCondBefore").value }]
+          : condKind === "entity_on"
+            ? [{ kind: "entity_state", entityId: "binary_sensor.daylight", is: "on" }]
+            : [];
       const targetId = document.getElementById("autoActionEntity").value;
       const service = document.getElementById("autoActionService").value;
-      const params = service === "volume_set" ? [{ key: "level", val: { tag: "float-val", val: 0.65 } }] : [];
+      const params =
+        service === "volume_set"
+          ? [{ key: "level", val: { tag: "float-val", val: 0.65 } }]
+          : service === "volume_mute"
+            ? [{ key: "muted", val: { tag: "bool-val", val: true } }]
+            : [];
       await fetch("/api/automations", {
         method: "POST",
         headers: { "content-type": "application/json" },
-        body: JSON.stringify({
-          name,
-          trigger: { entityId, to: { tag: "on-off", val: toOn } },
-          actions: [{ entityId: targetId, service, params }],
-        }),
+        body: JSON.stringify({ name, trigger, conditions, actions: [{ entityId: targetId, service, params }] }),
       });
       document.getElementById("autoName").value = "";
       await refresh();

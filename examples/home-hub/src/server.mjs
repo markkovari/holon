@@ -117,6 +117,64 @@ export function createServer({ scanOnBoot = true } = {}) {
     return found;
   };
 
+  const checkConditions = (conditions = []) => {
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    for (const c of conditions) {
+      if (c.kind === "time_window" && c.after && c.before) {
+        if (c.after <= c.before) {
+          if (hhmm < c.after || hhmm > c.before) return false;
+        } else if (hhmm < c.after && hhmm > c.before) {
+          return false;
+        }
+      }
+      if (c.kind === "entity_state" && c.entityId) {
+        const st = hub.states.get(c.entityId)?.state;
+        const expected = c.is === "on";
+        if (!st || st.tag !== "on-off" || st.val !== expected) return false;
+      }
+    }
+    return true;
+  };
+
+  const executeRule = async (rule, reason = "auto") => {
+    if (!rule.enabled) return false;
+    if (reason !== "manual" && !checkConditions(rule.conditions)) return false;
+    rule.lastRunAt = Date.now();
+    for (const action of rule.actions) {
+      await hub.callService(action);
+    }
+    eventLog.unshift({
+      ts: Date.now(),
+      subject: "home.automation.triggered",
+      payload: { id: rule.id, name: rule.name, reason },
+    });
+    return true;
+  };
+
+  // Real 15-second scheduler for daily time-of-day and interval triggers
+  let lastMinuteKey = "";
+  const scheduler = setInterval(() => {
+    const now = new Date();
+    const hhmm = `${String(now.getHours()).padStart(2, "0")}:${String(now.getMinutes()).padStart(2, "0")}`;
+    const minKey = `${now.toDateString()}:${hhmm}`;
+    const isNewMinute = minKey !== lastMinuteKey;
+    if (isNewMinute) lastMinuteKey = minKey;
+
+    for (const rule of hub.automations) {
+      if (!rule.enabled) continue;
+      if (rule.trigger?.kind === "time" && isNewMinute && rule.trigger.at === hhmm) {
+        void executeRule(rule, "schedule");
+      } else if (rule.trigger?.kind === "interval") {
+        const everyMs = Math.max(1, Number(rule.trigger.minutes || 30)) * 60_000;
+        if (!rule.lastRunAt || Date.now() - rule.lastRunAt >= everyMs) {
+          void executeRule(rule, "interval");
+        }
+      }
+    }
+  }, 15_000);
+  scheduler.unref();
+
   if (scanOnBoot) {
     void runScan();
   }
@@ -166,11 +224,26 @@ export function createServer({ scanOnBoot = true } = {}) {
         name: String(body.name || "Untitled automation"),
         enabled: true,
         trigger: body.trigger,
+        conditions: Array.isArray(body.conditions) ? body.conditions : [],
         actions: Array.isArray(body.actions) ? body.actions : [],
+        lastRunAt: null,
       };
       hub.addAutomation(rule);
       eventLog.unshift({ ts: Date.now(), subject: "home.automation.created", payload: { id: rule.id, name: rule.name } });
       res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, automation: rule }));
+      return;
+    }
+    const toggleMatch = url.pathname.match(/^\/api\/automations\/([^/]+)\/toggle$/);
+    if (req.method === "POST" && toggleMatch) {
+      const rule = hub.automations.find((a) => a.id === toggleMatch[1]);
+      if (!rule) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "not_found" }));
+        return;
+      }
+      rule.enabled = !rule.enabled;
+      res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, automation: rule }));
       return;
     }
@@ -182,10 +255,7 @@ export function createServer({ scanOnBoot = true } = {}) {
         res.end(JSON.stringify({ error: "not_found" }));
         return;
       }
-      for (const action of rule.actions) {
-        await hub.callService(action);
-      }
-      eventLog.unshift({ ts: Date.now(), subject: "home.automation.triggered", payload: { id: rule.id, name: rule.name, manual: true } });
+      await executeRule(rule, "manual");
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true }));
       return;
