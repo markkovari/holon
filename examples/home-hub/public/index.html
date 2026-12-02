@@ -72,6 +72,30 @@
     </section>
 
     <section class="card">
+      <div class="row">
+        <div><strong>Automations</strong><div class="sub">Trigger → Action rules</div></div>
+        <button type="button" id="presetSunriseBtn">☀️ Sunrise → Alarm Preset</button>
+      </div>
+      <form id="autoForm" class="row" style="flex-wrap:wrap;gap:8px;">
+        <input id="autoName" placeholder="Rule name (e.g. Sunrise Alarm)" required style="flex:1;min-width:160px;padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)" />
+        <select id="autoTriggerEntity" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)"></select>
+        <select id="autoTriggerState" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)">
+          <option value="on">becomes ON</option>
+          <option value="off">becomes OFF</option>
+        </select>
+        <select id="autoActionEntity" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)"></select>
+        <select id="autoActionService" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border);background:var(--bg);color:var(--fg)">
+          <option value="alarm_chime">Play Alarm / Chime</option>
+          <option value="volume_set">Set Volume 65%</option>
+          <option value="turn_on">Turn On</option>
+          <option value="turn_off">Turn Off</option>
+        </select>
+        <button type="submit" class="primary">Add Rule</button>
+      </form>
+      <div id="automationsList" style="display:grid;gap:8px;"></div>
+    </section>
+
+    <section class="card">
       <div class="row"><strong>NATS Event Stream</strong><span class="pill" id="eventCount">0 events</span></div>
       <pre id="events">Waiting for events…</pre>
     </section>
@@ -134,6 +158,33 @@
       }
       document.getElementById("eventCount").textContent = `${data.events.length} events`;
       document.getElementById("events").textContent = data.events.slice(0, 8).map((ev) => `${new Date(ev.ts).toLocaleTimeString()}  ${ev.subject}`).join("\n") || "No events yet";
+
+      const trigSel = document.getElementById("autoTriggerEntity");
+      const actSel = document.getElementById("autoActionEntity");
+      const prevTrig = trigSel.value;
+      const prevAct = actSel.value;
+      const opts = data.entities.map((e) => `<option value="${e.entityId}">${e.name}</option>`).join("");
+      trigSel.innerHTML = opts;
+      actSel.innerHTML = opts;
+      if (prevTrig) trigSel.value = prevTrig;
+      if (prevAct) actSel.value = prevAct;
+
+      const autoList = document.getElementById("automationsList");
+      autoList.innerHTML = "";
+      for (const a of data.automations || []) {
+        const row = document.createElement("div");
+        row.className = "row";
+        row.style.cssText = "padding:8px 10px;border:1px solid var(--border);border-radius:10px;align-items:center;";
+        const act = a.actions?.[0];
+        row.innerHTML = `
+          <div><strong>${a.name}</strong><div class="sub">When ${a.trigger?.entityId} → ${a.trigger?.to?.val ? "ON" : "OFF"} · Run ${act?.service} on ${act?.entityId}</div></div>
+          <div class="row" style="flex:0 0 auto;">
+            <button type="button" onclick="runAuto('${a.id}')">Run now</button>
+            <button type="button" onclick="delAuto('${a.id}')">Delete</button>
+          </div>
+        `;
+        autoList.appendChild(row);
+      }
     }
 
     window.toggleEntity = async (entityId, on) => {
@@ -168,6 +219,50 @@
           params: [{ key: "muted", val: { tag: "bool-val", val: muted } }],
         }),
       });
+      await refresh();
+    };
+
+    window.runAuto = async (id) => {
+      await fetch(`/api/automations/${encodeURIComponent(id)}/run`, { method: "POST" });
+      await refresh();
+    };
+
+    window.delAuto = async (id) => {
+      await fetch(`/api/automations/${encodeURIComponent(id)}`, { method: "DELETE" });
+      await refresh();
+    };
+
+    document.getElementById("presetSunriseBtn").onclick = () => {
+      document.getElementById("autoName").value = "Sunrise → Alarm on Office Display";
+      const trig = document.getElementById("autoTriggerEntity");
+      if ([...trig.options].some((o) => o.value === "binary_sensor.daylight")) {
+        trig.value = "binary_sensor.daylight";
+      }
+      document.getElementById("autoTriggerState").value = "on";
+      const act = document.getElementById("autoActionEntity");
+      const castOpt = [...act.options].find((o) => o.value.startsWith("media_player."));
+      if (castOpt) act.value = castOpt.value;
+      document.getElementById("autoActionService").value = "alarm_chime";
+    };
+
+    document.getElementById("autoForm").onsubmit = async (ev) => {
+      ev.preventDefault();
+      const name = document.getElementById("autoName").value.trim();
+      const entityId = document.getElementById("autoTriggerEntity").value;
+      const toOn = document.getElementById("autoTriggerState").value === "on";
+      const targetId = document.getElementById("autoActionEntity").value;
+      const service = document.getElementById("autoActionService").value;
+      const params = service === "volume_set" ? [{ key: "level", val: { tag: "float-val", val: 0.65 } }] : [];
+      await fetch("/api/automations", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({
+          name,
+          trigger: { entityId, to: { tag: "on-off", val: toOn } },
+          actions: [{ entityId: targetId, service, params }],
+        }),
+      });
+      document.getElementById("autoName").value = "";
       await refresh();
     };
 

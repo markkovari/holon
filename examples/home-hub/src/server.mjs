@@ -27,6 +27,57 @@ export function createServer({ scanOnBoot = true } = {}) {
   const weatherPlugin = createWeatherPlugin();
   hub.registerEntities(weatherPlugin.manifest().id, weatherPlugin.discover());
 
+  // Route automation-triggered service calls to Cast devices when applicable
+  const origCallService = hub.callService.bind(hub);
+  hub.callService = async (call) => {
+    const target = castTargets.get(call.entityId);
+    if (target) {
+      if (call.service === "volume_set" || call.service === "volume_mute") {
+        const vol =
+          call.service === "volume_mute"
+            ? await castCommand(target.host, target.port, "set_mute", Boolean(call.params?.find((p) => p.key === "muted")?.val?.val))
+            : await castCommand(target.host, target.port, "set_volume", Number(call.params?.find((p) => p.key === "level")?.val?.val ?? 0.5));
+        const pct = Math.round((vol?.level ?? 0) * 100);
+        const isMuted = Boolean(vol?.muted);
+        const next = {
+          entityId: call.entityId,
+          state: { tag: "text", val: isMuted ? `muted (${pct}%)` : `vol ${pct}%` },
+          attributes: [
+            { key: "volume", val: { tag: "int-val", val: pct } },
+            { key: "muted", val: { tag: "bool-val", val: isMuted } },
+          ],
+          updatedAtMs: Date.now(),
+        };
+        hub.handleNatsMessage(`home.state.${call.entityId}`, {
+          meta: { pluginId: "mdns-scanner", sentAtMs: Date.now() },
+          state: next,
+        });
+        eventLog.unshift({ ts: Date.now(), subject: `home.cmd.cast.${call.service}`, payload: { entityId: call.entityId, level: pct, muted: isMuted } });
+        return next;
+      }
+      if (call.service === "alarm_chime") {
+        const vol = await castCommand(target.host, target.port, "set_volume", 0.65);
+        const pct = Math.round((vol?.level ?? 0.65) * 100);
+        const next = {
+          entityId: call.entityId,
+          state: { tag: "text", val: `alarm (${pct}%)` },
+          attributes: [
+            { key: "volume", val: { tag: "int-val", val: pct } },
+            { key: "muted", val: { tag: "bool-val", val: false } },
+          ],
+          updatedAtMs: Date.now(),
+        };
+        hub.handleNatsMessage(`home.state.${call.entityId}`, {
+          meta: { pluginId: "mdns-scanner", sentAtMs: Date.now() },
+          state: next,
+        });
+        eventLog.unshift({ ts: Date.now(), subject: "home.cmd.cast.alarm_chime", payload: { entityId: call.entityId, level: pct } });
+        return next;
+      }
+    }
+    return origCallService(call);
+  };
+
   const refreshWeather = async () => {
     const states = await weatherPlugin.poll();
     hub.reportStates(weatherPlugin.manifest().id, states);
@@ -96,39 +147,55 @@ export function createServer({ scanOnBoot = true } = {}) {
       const chunks = [];
       for await (const c of req) chunks.push(c);
       const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
-      const target = castTargets.get(body.entityId);
-      if (target && (body.service === "volume_set" || body.service === "volume_mute")) {
-        let vol;
-        if (body.service === "volume_mute") {
-          const muted = Boolean(body.params?.find((p) => p.key === "muted")?.val?.val);
-          vol = await castCommand(target.host, target.port, "set_mute", muted);
-        } else {
-          const lvl = body.params?.find((p) => p.key === "level")?.val?.val;
-          vol = await castCommand(target.host, target.port, "set_volume", Number(lvl));
-        }
-        const pct = Math.round((vol?.level ?? 0) * 100);
-        const isMuted = Boolean(vol?.muted);
-        const next = {
-          entityId: body.entityId,
-          state: { tag: "text", val: isMuted ? `muted (${pct}%)` : `vol ${pct}%` },
-          attributes: [
-            { key: "volume", val: { tag: "int-val", val: pct } },
-            { key: "muted", val: { tag: "bool-val", val: isMuted } },
-          ],
-          updatedAtMs: Date.now(),
-        };
-        hub.handleNatsMessage(`home.state.${body.entityId}`, {
-          meta: { pluginId: "mdns-scanner", sentAtMs: Date.now() },
-          state: next,
-        });
-        eventLog.unshift({ ts: Date.now(), subject: `home.cmd.cast.${body.service}`, payload: { entityId: body.entityId, level: pct, muted: isMuted } });
-        res.writeHead(200, { "content-type": "application/json" });
-        res.end(JSON.stringify({ ok: true, state: next }));
-        return;
-      }
       const next = await hub.callService(body);
       res.writeHead(200, { "content-type": "application/json" });
       res.end(JSON.stringify({ ok: true, state: next }));
+      return;
+    }
+    if (req.method === "GET" && url.pathname === "/api/automations") {
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ automations: hub.automations }));
+      return;
+    }
+    if (req.method === "POST" && url.pathname === "/api/automations") {
+      const chunks = [];
+      for await (const c of req) chunks.push(c);
+      const body = JSON.parse(Buffer.concat(chunks).toString("utf8"));
+      const rule = {
+        id: `auto_${Date.now().toString(36)}`,
+        name: String(body.name || "Untitled automation"),
+        enabled: true,
+        trigger: body.trigger,
+        actions: Array.isArray(body.actions) ? body.actions : [],
+      };
+      hub.addAutomation(rule);
+      eventLog.unshift({ ts: Date.now(), subject: "home.automation.created", payload: { id: rule.id, name: rule.name } });
+      res.writeHead(201, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true, automation: rule }));
+      return;
+    }
+    const runMatch = url.pathname.match(/^\/api\/automations\/([^/]+)\/run$/);
+    if (req.method === "POST" && runMatch) {
+      const rule = hub.automations.find((a) => a.id === runMatch[1]);
+      if (!rule) {
+        res.writeHead(404, { "content-type": "application/json" });
+        res.end(JSON.stringify({ error: "not_found" }));
+        return;
+      }
+      for (const action of rule.actions) {
+        await hub.callService(action);
+      }
+      eventLog.unshift({ ts: Date.now(), subject: "home.automation.triggered", payload: { id: rule.id, name: rule.name, manual: true } });
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
+      return;
+    }
+    const delMatch = url.pathname.match(/^\/api\/automations\/([^/]+)$/);
+    if (req.method === "DELETE" && delMatch) {
+      const idx = hub.automations.findIndex((a) => a.id === delMatch[1]);
+      if (idx >= 0) hub.automations.splice(idx, 1);
+      res.writeHead(200, { "content-type": "application/json" });
+      res.end(JSON.stringify({ ok: true }));
       return;
     }
     if (req.method === "POST" && url.pathname === "/api/scan") {
