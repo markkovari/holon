@@ -23,7 +23,7 @@ use bindings::wasi::http::types::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct TrainingItem {
@@ -32,6 +32,7 @@ struct TrainingItem {
     category: String,
     requested_by: String,
     votes: u64,
+    voted: bool,
 }
 
 struct Component;
@@ -132,7 +133,7 @@ fn load_items(caller: &str) -> Vec<TrainingItem> {
     }
 
     let mut topics: HashMap<u64, TrainingItem> = HashMap::new();
-    let mut vote_deltas: HashMap<u64, u64> = HashMap::new();
+    let mut active_voters: HashSet<(u64, String)> = HashSet::new();
 
     for rec in records.iter().rev() {
         let rec_id = rec.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
@@ -140,7 +141,18 @@ fn load_items(caller: &str) -> Vec<TrainingItem> {
         let kind = data.get("kind").and_then(|x| x.as_str()).unwrap_or("topic");
         if kind == "vote" {
             if let Some(tid) = data.get("topic_id").and_then(|x| x.as_u64()) {
-                *vote_deltas.entry(tid).or_insert(0) += 1;
+                let voter = data
+                    .get("voter")
+                    .and_then(|x| x.as_str())
+                    .or_else(|| rec.get("owner").and_then(|x| x.as_str()))
+                    .unwrap_or("team@holon")
+                    .to_string();
+                let key = (tid, voter);
+                if active_voters.contains(&key) {
+                    active_voters.remove(&key);
+                } else {
+                    active_voters.insert(key);
+                }
             }
         } else {
             let topic = data.get("topic").and_then(|x| x.as_str()).unwrap_or("").to_string();
@@ -163,6 +175,7 @@ fn load_items(caller: &str) -> Vec<TrainingItem> {
                     category,
                     requested_by,
                     votes: base_votes,
+                    voted: false,
                 },
             );
         }
@@ -171,9 +184,9 @@ fn load_items(caller: &str) -> Vec<TrainingItem> {
     let mut out: Vec<TrainingItem> = topics
         .into_values()
         .map(|mut item| {
-            if let Some(extra) = vote_deltas.get(&item.id) {
-                item.votes += *extra;
-            }
+            let extra = active_voters.iter().filter(|(tid, _)| *tid == item.id).count() as u64;
+            item.votes += extra;
+            item.voted = active_voters.contains(&(item.id, caller.to_string()));
             item
         })
         .collect();
@@ -199,7 +212,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
     .item { display: flex; justify-content: space-between; align-items: center; background: #131822; border: 1px solid #232b3a; border-radius: 10px; padding: 0.9rem 1.1rem; }
     .meta { color: #8b949e; font-size: 0.8rem; margin-top: 0.2rem; }
     .vote-btn { background: #1c2433; color: #e6edf3; border: 1px solid #232b3a; padding: 0.45rem 0.85rem; border-radius: 8px; cursor: pointer; font-weight: 600; }
-    .vote-btn:hover { border-color: #58a6ff; color: #58a6ff; }
+    .vote-btn:hover, .vote-btn.voted { border-color: #58a6ff; color: #58a6ff; background: rgba(88,166,255,0.12); }
   </style>
 </head>
 <body>
@@ -227,7 +240,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
             <div><strong>${i.topic}</strong></div>
             <div class="meta">${i.category} · requested by ${i.requested_by}</div>
           </div>
-          <button class="vote-btn" onclick="upvote(${i.id})">▲ ${i.votes}</button>
+          <button class="vote-btn ${i.voted ? 'voted' : ''}" onclick="upvote(${i.id})">▲ ${i.votes}</button>
         </div>
       `).join('');
     }
@@ -310,7 +323,7 @@ impl Guest for Component {
         if path == "/api/trainings/vote" || path == "/apps/training-votes/api/trainings/vote" {
             if let Ok(v) = serde_json::from_slice::<Value>(&body) {
                 if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
-                    let p = json!({ "kind": "vote", "topic_id": id });
+                    let p = json!({ "kind": "vote", "topic_id": id, "voter": caller });
                     let _ = datalake_request(
                         Method::Post,
                         "/v1/app/training-votes/records",
