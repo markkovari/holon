@@ -215,6 +215,7 @@ document.getElementById('home-btn').addEventListener('click', () => {
   document.getElementById('home-btn').classList.add('hidden');
   document.getElementById('edit-toggle-btn').classList.add('hidden');
   document.getElementById('edit-bar').classList.add('hidden');
+  document.getElementById('edit-log').classList.add('hidden');
   document.getElementById('shell-title').textContent = 'Holon Self-Service Portal';
   history.pushState({}, '', '/');
 });
@@ -229,16 +230,18 @@ document.getElementById('edit-submit-btn').addEventListener('click', async () =>
   if (!prompt) return;
   const btn = document.getElementById('edit-submit-btn');
   const statusEl = document.getElementById('edit-status');
+  const editLog = document.getElementById('edit-log');
   btn.disabled = true;
   statusEl.textContent = 'Updating...';
+  editLog.classList.remove('hidden');
+  editLog.textContent = `[edit] Sending prompt to agent for "${currentAppSlug}"...\n`;
   const res = await fetch(`/api/apps/${encodeURIComponent(currentAppSlug)}/edit`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ prompt })
   });
   if (res.ok) {
-    const dummyLog = document.createElement('div');
-    await pollJob(currentAppSlug, statusEl, dummyLog, async (job) => {
+    await pollJob(currentAppSlug, statusEl, editLog, async (job) => {
       if (job.stage === 'deployed') {
         document.getElementById('app-frame').src = `/apps/${currentAppSlug}?t=${Date.now()}`;
         document.getElementById('edit-prompt').value = '';

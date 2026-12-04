@@ -336,26 +336,81 @@ async fn run_build_and_deploy(
         .unwrap_or(false);
 
     push_job_log(state, slug, "building", "[build] Compiling wasm32-wasip2...".to_string());
-    let build_out = if is_standalone {
-        Command::new("cargo")
-            .args(["build", "--target", "wasm32-wasip2", "--release"])
-            .current_dir(&target_dir)
-            .output()
-    } else {
-        Command::new("cargo")
-            .args([
-                "build",
-                "--manifest-path",
-                "components/Cargo.toml",
-                "--target",
-                "wasm32-wasip2",
-                "--release",
-                "-p",
-                &format!("{slug}-domain"),
-            ])
-            .current_dir(&state.repo_root)
-            .output()
+    let run_cargo = || {
+        if is_standalone {
+            Command::new("cargo")
+                .args(["build", "--target", "wasm32-wasip2", "--release"])
+                .current_dir(&target_dir)
+                .output()
+        } else {
+            Command::new("cargo")
+                .args([
+                    "build",
+                    "--manifest-path",
+                    "components/Cargo.toml",
+                    "--target",
+                    "wasm32-wasip2",
+                    "--release",
+                    "-p",
+                    &format!("{slug}-domain"),
+                ])
+                .current_dir(&state.repo_root)
+                .output()
+        }
     };
+
+    let mut build_out = run_cargo();
+    if let Ok(ref out) = build_out {
+        if !out.status.success() {
+            let err_txt = String::from_utf8_lossy(&out.stderr).to_string();
+            push_job_log(
+                state,
+                slug,
+                "building",
+                format!("[build] First compile failed, asking agent to fix:\n{err_txt}"),
+            );
+            // Ensure outgoing-handler is imported if the generated code references it
+            let wit_path = target_dir.join("wit/world.wit");
+            if err_txt.contains("outgoing_handler") {
+                if let Ok(wit) = fs::read_to_string(&wit_path) {
+                    if !wit.contains("wasi:http/outgoing-handler") {
+                        let patched = wit.replace(
+                            "export wasi:http/incoming-handler@0.2.0;",
+                            "import wasi:http/outgoing-handler@0.2.0;\n    export wasi:http/incoming-handler@0.2.0;",
+                        );
+                        let _ = fs::write(&wit_path, patched);
+                        push_job_log(
+                            state,
+                            slug,
+                            "building",
+                            "[wit] Added wasi:http/outgoing-handler@0.2.0 to wit/world.wit"
+                                .to_string(),
+                        );
+                    }
+                }
+            }
+            let cur = fs::read_to_string(&lib_rs_path).unwrap_or_default();
+            let wit_cur = fs::read_to_string(&wit_path).unwrap_or_default();
+            let fix_prompt = format!(
+                "Fix the Rust compile error below in components/{slug}-domain/src/lib.rs.\nOutput ONLY valid Rust code with NO markdown fences.\n\nwit/world.wit:\n{wit_cur}\n\nCompiler error:\n{err_txt}\n\nCurrent src/lib.rs:\n{cur}"
+            );
+            if let Ok(fix_out) = Command::new("claude").args(["-p", &fix_prompt]).output() {
+                if fix_out.status.success() {
+                    let fixed = strip_code_fences(&String::from_utf8_lossy(&fix_out.stdout));
+                    if !fixed.is_empty() {
+                        let _ = fs::write(&lib_rs_path, fixed);
+                        push_job_log(
+                            state,
+                            slug,
+                            "building",
+                            "[agent] Applied compiler fix, retrying build...".to_string(),
+                        );
+                    }
+                }
+            }
+            build_out = run_cargo();
+        }
+    }
 
     match build_out {
         Ok(out) if out.status.success() => {
