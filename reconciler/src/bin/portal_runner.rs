@@ -591,7 +591,7 @@ async fn create_app(
             state_bg.repo_root.join("components").join(format!("{slug_bg}-domain/src/lib.rs"));
         let starter_src = fs::read_to_string(&lib_rs_path).unwrap_or_default();
         let gen_prompt = format!(
-            "Generate ONLY valid Rust code (no markdown fences) for components/{slug_bg}-domain/src/lib.rs based on this starter template:\n\n{starter_src}\n\nAvailable datalake metadata:\n{meta}\n\nUser request: {prompt_bg}\nRules:\n1. Keep /healthz returning {{\"status\":\"ok\"}}.\n2. Serve the app's full dark-mode HTML/JS UI on any non-API GET request (including / and /apps/{slug_bg}).\n3. Handle both /api/... and /apps/{slug_bg}/api/... paths.\n4. Do not use localStorage for persistent business records; prefer backend endpoints."
+            "Generate ONLY valid Rust code (no markdown fences) for components/{slug_bg}-domain/src/lib.rs based on this starter template:\n\n{starter_src}\n\nAvailable datalake metadata:\n{meta}\n\nUser request: {prompt_bg}\nRules:\n1. Keep /healthz returning {{\"status\":\"ok\"}}.\n2. Serve the app's full dark-mode HTML/JS UI on any non-API GET request (including / and /apps/{slug_bg}).\n3. Handle both /api/... and /apps/{slug_bg}/api/... paths.\n4. Persistence: NEVER use in-memory OnceLock/Mutex or localStorage for persistent records. Use the provided `datalake_request` helper to persist and load JSON records via PostgreSQL comp-datalake at `http://127.0.0.1:8096/v1/app/{slug_bg}/records` (GET returns {{\"records\":[{{\"id\":1,\"owner\":\"...\",\"data\":{{...}},\"created_at\":\"...\"}}]}}, POST JSON body inserts a record)."
         );
         match Command::new("claude").args(["-p", &gen_prompt]).output() {
             Ok(out) if out.status.success() => {
@@ -674,7 +674,7 @@ async fn edit_app(
             state_bg.repo_root.join("components").join(format!("{slug_bg}-domain/src/lib.rs"));
         let current_src = fs::read_to_string(&lib_rs_path).unwrap_or_default();
         let edit_prompt = format!(
-            "Modify this existing Rust Wasm component (components/{slug_bg}-domain/src/lib.rs) according to the user's request.\nOutput ONLY valid Rust code with NO markdown fences.\n\nCurrent code:\n{current_src}\n\nRequested change: {prompt_bg}"
+            "Modify this existing Rust Wasm component (components/{slug_bg}-domain/src/lib.rs) according to the user's request.\nOutput ONLY valid Rust code with NO markdown fences.\nNote: components/{slug_bg}-domain/wit/world.wit may not import outgoing-handler unless added; for PostgreSQL persistence use comp-datalake at http://127.0.0.1:8096/v1/app/{slug_bg}/records (GET/POST JSON) via wasi:http/outgoing-handler@0.2.0 if imported in wit/world.wit.\n\nCurrent code:\n{current_src}\n\nRequested change: {prompt_bg}"
         );
         match Command::new("claude").args(["-p", &edit_prompt]).output() {
             Ok(out) if out.status.success() => {

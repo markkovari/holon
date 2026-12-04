@@ -2,5 +2,6 @@ package starter:app@0.1.0;
 
 world starter-app {
     import wasi:config/store@0.2.0-rc.1;
+    import wasi:http/outgoing-handler@0.2.0;
     export wasi:http/incoming-handler@0.2.0;
 }
