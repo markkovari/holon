@@ -1,0 +1,1 @@
+Linked into every app instance scoped to its `--app-slug` schema/database.

@@ -8,6 +8,7 @@ mod bindings {
             "../../wit/deps/wasi-clocks-0.2.0",
             "../../wit/deps/wasi-http-0.2.0",
             "../../wit/deps/wasi-config-0.2.0-rc.1",
+            "../../wit/datalake",
             "wit",
         ],
         world: "training:app/training-votes-app",
@@ -16,22 +17,21 @@ mod bindings {
 }
 
 use bindings::exports::wasi::http::incoming_handler::Guest;
-use bindings::wasi::http::outgoing_handler;
+use bindings::holon::datalake::app_db;
+use bindings::holon::datalake::types::{Param, SqlValue, Statement};
 use bindings::wasi::http::types::{
-    Fields, IncomingBody, IncomingRequest, Method, OutgoingBody, OutgoingRequest, OutgoingResponse,
-    ResponseOutparam, Scheme,
+    Fields, IncomingBody, IncomingRequest, Method, OutgoingBody, OutgoingResponse, ResponseOutparam,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Serialize, Deserialize)]
 struct TrainingItem {
-    id: u64,
+    id: i64,
     topic: String,
     category: String,
     requested_by: String,
-    votes: u64,
+    votes: i64,
     voted: bool,
 }
 
@@ -70,128 +70,85 @@ fn send(outparam: ResponseOutparam, status: u16, content_type: &str, body: &[u8]
     let _ = OutgoingBody::finish(out_body, None);
 }
 
-fn datalake_request(method: Method, path: &str, caller: &str, body_bytes: &[u8]) -> (u16, Vec<u8>) {
-    let headers = Fields::new();
-    let _ = headers.set(&"content-type".to_string(), &[b"application/json".to_vec()]);
-    let _ = headers.set(&"tailscale-user-login".to_string(), &[caller.as_bytes().to_vec()]);
-    let req = OutgoingRequest::new(headers);
-    let _ = req.set_method(&method);
-    let _ = req.set_scheme(Some(&Scheme::Http));
-    let _ = req.set_authority(Some("127.0.0.1:8096"));
-    let _ = req.set_path_with_query(Some(path));
-    if !body_bytes.is_empty() {
-        if let Ok(b) = req.body() {
-            if let Ok(s) = b.write() {
-                for chunk in body_bytes.chunks(4096) {
-                    let _ = s.blocking_write_and_flush(chunk);
-                }
-                drop(s);
-            }
-            let _ = OutgoingBody::finish(b, None);
-        }
+fn as_i64(v: &SqlValue) -> i64 {
+    match v {
+        SqlValue::Int64(n) => *n,
+        SqlValue::Float64(f) => *f as i64,
+        SqlValue::Text(s) => s.parse().unwrap_or(0),
+        _ => 0,
     }
-    let Ok(fut) = outgoing_handler::handle(req, None) else { return (502, Vec::new()); };
-    fut.subscribe().block();
-    let Some(Ok(Ok(resp))) = fut.get() else { return (502, Vec::new()); };
-    let status = resp.status();
-    let bytes = resp.consume().map(read_body).unwrap_or_default();
-    (status, bytes)
 }
 
-fn load_items(caller: &str) -> Vec<TrainingItem> {
-    let (status, bytes) = datalake_request(Method::Get, "/v1/app/training-votes/records", caller, &[]);
-    let mut records = if (200..300).contains(&status) {
-        serde_json::from_slice::<Value>(&bytes)
-            .ok()
-            .and_then(|v| v.get("records").and_then(|r| r.as_array()).cloned())
-            .unwrap_or_default()
-    } else {
-        Vec::new()
-    };
+fn as_str(v: &SqlValue) -> String {
+    match v {
+        SqlValue::Text(s) | SqlValue::Json(s) => s.clone(),
+        SqlValue::Int64(n) => n.to_string(),
+        SqlValue::Boolean(b) => b.to_string(),
+        _ => String::new(),
+    }
+}
 
-    if records.is_empty() {
+fn as_bool(v: &SqlValue) -> bool {
+    match v {
+        SqlValue::Boolean(b) => *b,
+        SqlValue::Int64(n) => *n != 0,
+        _ => false,
+    }
+}
+
+fn load_items() -> Vec<TrainingItem> {
+    const LIST_SQL: &str = "
+        SELECT
+            t.id,
+            t.topic,
+            t.category,
+            t.requested_by,
+            (t.base_votes + count(v.voter))::bigint AS votes,
+            coalesce(bool_or(v.voter = current_setting('holon.caller', true)), false) AS voted
+        FROM topics t
+        LEFT JOIN topic_votes v ON v.topic_id = t.id
+        GROUP BY t.id
+        ORDER BY votes DESC, t.id DESC
+    ";
+    let mut rs = match app_db::query(LIST_SQL, &[], Some(200)) {
+        Ok(r) => r,
+        Err(_) => return Vec::new(),
+    };
+    if rs.rows.is_empty() {
         let seeds = [
-            ("Wasm & WASI Component Model Deep Dive", "Engineering", "alice@holon", 14u64),
+            ("Wasm & WASI Component Model Deep Dive", "Engineering", "alice@holon", 14i64),
             ("PostgreSQL Performance & Indexing", "Data", "bob@holon", 11),
             ("Tailscale & Zero-Trust Networking", "Infra", "mark@holon.ts.net", 9),
             ("Rust Async & Tokio Patterns", "Engineering", "alice@holon", 7),
         ];
-        for (topic, cat, req_by, votes) in seeds {
-            let p = json!({ "kind": "topic", "topic": topic, "category": cat, "requested_by": req_by, "votes": votes });
-            let _ = datalake_request(
-                Method::Post,
-                "/v1/app/training-votes/records",
-                req_by,
-                p.to_string().as_bytes(),
-            );
-        }
-        let (_, b2) = datalake_request(Method::Get, "/v1/app/training-votes/records", caller, &[]);
-        records = serde_json::from_slice::<Value>(&b2)
-            .ok()
-            .and_then(|v| v.get("records").and_then(|r| r.as_array()).cloned())
-            .unwrap_or_default();
+        let stmts: Vec<Statement> = seeds
+            .into_iter()
+            .map(|(topic, cat, req_by, votes)| Statement {
+                sql: "INSERT INTO topics (topic, category, requested_by, base_votes) VALUES (:topic, :cat, :req_by, :votes)".to_string(),
+                params: vec![
+                    Param { name: "topic".into(), value: SqlValue::Text(topic.into()) },
+                    Param { name: "cat".into(), value: SqlValue::Text(cat.into()) },
+                    Param { name: "req_by".into(), value: SqlValue::Text(req_by.into()) },
+                    Param { name: "votes".into(), value: SqlValue::Int64(votes) },
+                ],
+            })
+            .collect();
+        let _ = app_db::execute_batch(&stmts);
+        rs = app_db::query(LIST_SQL, &[], Some(200)).unwrap_or(rs);
     }
 
-    let mut topics: HashMap<u64, TrainingItem> = HashMap::new();
-    let mut active_voters: HashSet<(u64, String)> = HashSet::new();
-
-    for rec in records.iter().rev() {
-        let rec_id = rec.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
-        let data = rec.get("data").unwrap_or(&Value::Null);
-        let kind = data.get("kind").and_then(|x| x.as_str()).unwrap_or("topic");
-        if kind == "vote" {
-            if let Some(tid) = data.get("topic_id").and_then(|x| x.as_u64()) {
-                let voter = data
-                    .get("voter")
-                    .and_then(|x| x.as_str())
-                    .or_else(|| rec.get("owner").and_then(|x| x.as_str()))
-                    .unwrap_or("team@holon")
-                    .to_string();
-                let key = (tid, voter);
-                if active_voters.contains(&key) {
-                    active_voters.remove(&key);
-                } else {
-                    active_voters.insert(key);
-                }
-            }
-        } else {
-            let topic = data.get("topic").and_then(|x| x.as_str()).unwrap_or("").to_string();
-            if topic.is_empty() {
-                continue;
-            }
-            let category = data.get("category").and_then(|x| x.as_str()).unwrap_or("Engineering").to_string();
-            let requested_by = data
-                .get("requested_by")
-                .and_then(|x| x.as_str())
-                .or_else(|| rec.get("owner").and_then(|x| x.as_str()))
-                .unwrap_or("team@holon")
-                .to_string();
-            let base_votes = data.get("votes").and_then(|x| x.as_u64()).unwrap_or(1);
-            topics.insert(
-                rec_id,
-                TrainingItem {
-                    id: rec_id,
-                    topic,
-                    category,
-                    requested_by,
-                    votes: base_votes,
-                    voted: false,
-                },
-            );
-        }
-    }
-
-    let mut out: Vec<TrainingItem> = topics
-        .into_values()
-        .map(|mut item| {
-            let extra = active_voters.iter().filter(|(tid, _)| *tid == item.id).count() as u64;
-            item.votes += extra;
-            item.voted = active_voters.contains(&(item.id, caller.to_string()));
-            item
+    rs.rows
+        .into_iter()
+        .filter(|r| r.len() >= 6)
+        .map(|r| TrainingItem {
+            id: as_i64(&r[0]),
+            topic: as_str(&r[1]),
+            category: as_str(&r[2]),
+            requested_by: as_str(&r[3]),
+            votes: as_i64(&r[4]),
+            voted: as_bool(&r[5]),
         })
-        .collect();
-    out.sort_by(|a, b| b.votes.cmp(&a.votes).then_with(|| a.id.cmp(&b.id)));
-    out
+        .collect()
 }
 
 const INDEX_HTML: &str = r#"<!doctype html>
@@ -217,7 +174,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
 </head>
 <body>
   <h1>Training Needs &amp; Voting</h1>
-  <div class="sub">Persisted in PostgreSQL (comp-datalake · app_training_votes.records)</div>
+  <div class="sub">Persisted via holon:datalake/app-db WIT contract (zero HTTP egress · app_training_votes.topics)</div>
   <form id="add-form">
     <input id="topic" placeholder="What training do you need?" required />
     <select id="category">
@@ -275,43 +232,42 @@ impl Guest for Component {
         let method = request.method();
         let path = request.path_with_query().unwrap_or_else(|| "/".to_string());
         let path = path.split('?').next().unwrap_or("/");
-        let headers = request.headers().entries();
-        let caller = headers
-            .iter()
-            .find(|(k, _)| k.eq_ignore_ascii_case("tailscale-user-login"))
-            .and_then(|(_, v)| String::from_utf8(v.clone()).ok())
-            .unwrap_or_else(|| "team@holon".to_string());
         let body = request.consume().map(read_body).unwrap_or_default();
 
-        if path == "/healthz" {
-            send(response_out, 200, "application/json", br#"{"status":"ok"}"#);
+        if path == "/healthz" || path == "/apps/training-votes/healthz" {
+            send(
+                response_out,
+                200,
+                "application/json",
+                br#"{"status":"ok","wit":"holon:datalake/app-db"}"#,
+            );
             return;
         }
 
         if path == "/api/trainings" || path == "/apps/training-votes/api/trainings" {
             if matches!(method, Method::Get) {
-                let items = load_items(&caller);
+                let items = load_items();
                 let bytes = serde_json::to_vec(&json!({ "items": items })).unwrap_or_default();
                 send(response_out, 200, "application/json", &bytes);
                 return;
             }
             if matches!(method, Method::Post) {
                 if let Ok(v) = serde_json::from_slice::<Value>(&body) {
-                    let topic = v.get("topic").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
-                    let category = v.get("category").and_then(|x| x.as_str()).unwrap_or("Engineering").to_string();
+                    let topic =
+                        v.get("topic").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
+                    let category = v
+                        .get("category")
+                        .and_then(|x| x.as_str())
+                        .unwrap_or("Engineering")
+                        .to_string();
                     if !topic.is_empty() {
-                        let p = json!({
-                            "kind": "topic",
-                            "topic": topic,
-                            "category": category,
-                            "requested_by": caller,
-                            "votes": 1
-                        });
-                        let _ = datalake_request(
-                            Method::Post,
-                            "/v1/app/training-votes/records",
-                            &caller,
-                            p.to_string().as_bytes(),
+                        let _ = app_db::execute(
+                            "INSERT INTO topics (topic, category, requested_by, base_votes) \
+                             VALUES (:topic, :cat, current_setting('holon.caller', true), 1)",
+                            &[
+                                Param { name: "topic".into(), value: SqlValue::Text(topic) },
+                                Param { name: "cat".into(), value: SqlValue::Text(category) },
+                            ],
                         );
                     }
                 }
@@ -322,13 +278,17 @@ impl Guest for Component {
 
         if path == "/api/trainings/vote" || path == "/apps/training-votes/api/trainings/vote" {
             if let Ok(v) = serde_json::from_slice::<Value>(&body) {
-                if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
-                    let p = json!({ "kind": "vote", "topic_id": id, "voter": caller });
-                    let _ = datalake_request(
-                        Method::Post,
-                        "/v1/app/training-votes/records",
-                        &caller,
-                        p.to_string().as_bytes(),
+                if let Some(id) = v.get("id").and_then(|x| x.as_i64()) {
+                    let _ = app_db::execute(
+                        "WITH del AS ( \
+                             DELETE FROM topic_votes \
+                             WHERE topic_id = :id AND voter = current_setting('holon.caller', true) \
+                             RETURNING 1 \
+                         ) \
+                         INSERT INTO topic_votes (topic_id, voter) \
+                         SELECT :id, current_setting('holon.caller', true) \
+                         WHERE NOT EXISTS (SELECT 1 FROM del)",
+                        &[Param { name: "id".into(), value: SqlValue::Int64(id) }],
                     );
                 }
             }

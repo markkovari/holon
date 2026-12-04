@@ -1,26 +1,13 @@
-package analytics:query@0.1.0;
+package analytics:query@0.2.0;
 
 interface reader {
-    variant query-error {
-        unauthorized,
-        unknown-view(string),
-        invalid-param(string),
-        backend(string),
-    }
+    use holon:datalake/types@0.1.0.{db-error, param, result-set};
 
-    record user-context {
-        subject: string,
-        roles: list<string>,
-    }
-
-    record row {
-        fields: list<tuple<string, string>>,
-    }
-
-    /// Execute a named, pre-registered read-only view scoped by user-context.
+    /// Execute a named, approved read-only view.
+    /// Caller identity & roles are injected host-side (`Host`), never passed by the guest.
     query-view: func(
         view-name: string,
-        params: list<tuple<string, string>>,
-        ctx: user-context,
-    ) -> result<list<row>, query-error>;
+        params: list<param>,
+        max-rows: option<u32>,
+    ) -> result<result-set, db-error>;
 }

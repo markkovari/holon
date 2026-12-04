@@ -7,6 +7,7 @@ use axum::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 use std::{
     collections::HashMap,
     fs,
@@ -233,9 +234,65 @@ fn read_existing_spec(repo_root: &Path, slug: &str) -> AppRuntimeSpec {
     }
 }
 
+fn load_app_migrations(repo_root: &Path, slug: &str) -> Result<Vec<Value>, String> {
+    let dir = repo_root.join("apps").join(slug).join("migrations");
+    if !dir.is_dir() {
+        return Ok(Vec::new());
+    }
+    let mut entries: Vec<(u32, String, String)> = Vec::new();
+    for entry in fs::read_dir(&dir).map_err(|e| format!("reading {}: {e}", dir.display()))? {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if path.extension().and_then(|e| e.to_str()) != Some("sql") {
+            continue;
+        }
+        let stem = path.file_stem().and_then(|s| s.to_str()).unwrap_or("");
+        let (ver_str, name) = stem.split_once('_').unwrap_or((stem, "migration"));
+        let version: u32 = ver_str.parse().map_err(|_| {
+            format!(
+                "migration file '{}' must start with numeric prefix like 0001_init.sql",
+                path.display()
+            )
+        })?;
+        let sql =
+            fs::read_to_string(&path).map_err(|e| format!("reading {}: {e}", path.display()))?;
+        entries.push((version, name.to_string(), sql));
+    }
+    entries.sort_by_key(|(v, _, _)| *v);
+    Ok(entries
+        .into_iter()
+        .map(|(version, name, sql)| {
+            let sha256 = hex::encode(Sha256::digest(sql.as_bytes()));
+            json!({ "version": version, "name": name, "sql": sql, "sha256": sha256 })
+        })
+        .collect())
+}
+
+async fn apply_migrations(
+    client: &reqwest::Client,
+    slug: &str,
+    migrations: &[Value],
+    dry_run: bool,
+) -> Result<Value, String> {
+    let resp = client
+        .post(format!("http://127.0.0.1:8096/v1/app/{slug}/migrate"))
+        .header("tailscale-user-login", "portal-runner")
+        .json(&json!({ "migrations": migrations, "dry_run": dry_run, "allow_destructive": false }))
+        .send()
+        .await
+        .map_err(|e| format!("comp-datalake migrate RPC failed: {e}"))?;
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    if !status.is_success() {
+        return Err(format!("comp-datalake migrate ({status}): {body}"));
+    }
+    serde_json::from_str(&body).map_err(|e| format!("invalid migrate JSON: {e}"))
+}
+
 async fn verify_staging_health(
     host_bin: &Path,
     repo_root: &Path,
+    slug: &str,
     spec: &AppRuntimeSpec,
 ) -> Result<(), String> {
     let staging_port = spec.port.saturating_add(10000);
@@ -246,6 +303,10 @@ async fn verify_staging_health(
         &staging_addr,
         "--kv",
         "sqlite",
+        "--app-slug",
+        slug,
+        "--datalake-url",
+        "http://127.0.0.1:8096",
         "--allow-private-egress",
         "--egress",
         "127.0.0.1:8096",
@@ -490,6 +551,28 @@ async fn run_build_and_deploy(
         }
     }
 
+    let migrations = match load_app_migrations(&state.repo_root, slug) {
+        Ok(m) => m,
+        Err(err) => {
+            restore_backup();
+            fail_job(state, slug, "datalake-failed", err);
+            return;
+        }
+    };
+    if !migrations.is_empty() {
+        push_job_log(
+            state,
+            slug,
+            "verifying",
+            format!("[datalake] Dry-running {} migration(s) on __stage clone + view compatibility check...", migrations.len()),
+        );
+        if let Err(err) = apply_migrations(&client, slug, &migrations, true).await {
+            restore_backup();
+            fail_job(state, slug, "verify-failed", err);
+            return;
+        }
+    }
+
     let host_bin = state.repo_root.join("target/release/holon-host");
     push_job_log(
         state,
@@ -497,12 +580,30 @@ async fn run_build_and_deploy(
         "verifying",
         "[verify] Staging health check (/healthz)...".to_string(),
     );
-    if let Err(err) = verify_staging_health(&host_bin, &state.repo_root, &spec).await {
+    if let Err(err) = verify_staging_health(&host_bin, &state.repo_root, slug, &spec).await {
         restore_backup();
         fail_job(state, slug, "verify-failed", format!("{err} (kept live version intact)"));
         return;
     }
     push_job_log(state, slug, "deploying", "[verify] Staging /healthz passed".to_string());
+
+    if !migrations.is_empty() {
+        match apply_migrations(&client, slug, &migrations, false).await {
+            Ok(res) => {
+                push_job_log(
+                    state,
+                    slug,
+                    "deploying",
+                    format!("[datalake] Applied migrations: {res}"),
+                );
+            }
+            Err(err) => {
+                restore_backup();
+                fail_job(state, slug, "deploy-failed", err);
+                return;
+            }
+        }
+    }
 
     let tailnet_host =
         std::env::var("TAILNET_HOST").unwrap_or_else(|_| "csatapaci.tail3a9c.ts.net".to_string());
@@ -545,6 +646,10 @@ async fn run_build_and_deploy(
         &addr,
         "--kv",
         "sqlite",
+        "--app-slug",
+        slug,
+        "--datalake-url",
+        "http://127.0.0.1:8096",
         "--allow-private-egress",
         "--egress",
         "127.0.0.1:8096",
@@ -725,7 +830,7 @@ async fn create_app(
             state_bg.repo_root.join("components").join(format!("{slug_bg}-domain/src/lib.rs"));
         let starter_src = fs::read_to_string(&lib_rs_path).unwrap_or_default();
         let gen_prompt = format!(
-            "Generate ONLY valid Rust code (no markdown fences) for components/{slug_bg}-domain/src/lib.rs based on this starter template:\n\n{starter_src}\n\nAvailable datalake metadata:\n{meta}\n\nUser request: {prompt_bg}\nRules:\n1. Keep /healthz returning {{\"status\":\"ok\"}}.\n2. Serve the app's full dark-mode HTML/JS UI on any non-API GET request (including / and /apps/{slug_bg}).\n3. Handle both /api/... and /apps/{slug_bg}/api/... paths.\n4. Persistence: NEVER use in-memory OnceLock/Mutex or localStorage for persistent records. Use the provided `datalake_request` helper to persist and load JSON records via PostgreSQL comp-datalake at `http://127.0.0.1:8096/v1/app/{slug_bg}/records` (GET returns {{\"records\":[{{\"id\":1,\"owner\":\"...\",\"data\":{{...}},\"created_at\":\"...\"}}]}}, POST JSON body inserts a record)."
+            "Generate ONLY valid Rust code (no markdown fences) for components/{slug_bg}-domain/src/lib.rs based on this starter template:\n\n{starter_src}\n\nAvailable datalake metadata:\n{meta}\n\nUser request: {prompt_bg}\nRules:\n1. Keep /healthz returning {{\"status\":\"ok\"}}.\n2. Serve the app's full dark-mode HTML/JS UI on any non-API GET request (including / and /apps/{slug_bg}).\n3. Handle both /api/... and /apps/{slug_bg}/api/... paths.\n4. Persistence: NEVER use in-memory OnceLock/Mutex or localStorage. For this app's own records use `http://127.0.0.1:8096/v1/app/{slug_bg}/records` (GET/POST JSON).\n5. Cross-app reads: if the prompt asks to read data from another app's schema (`app_*.records`), NEVER read another app's `/records` directly; instead propose a read-only SQL view once via `POST http://127.0.0.1:8096/v1/views/propose` (`{{\"name\":\"<view_name>\",\"sql\":\"SELECT id, kind, owner, data, created_at FROM <schema>.records ORDER BY id DESC LIMIT 100\",\"description\":\"...\"}}`) and query it via `POST http://127.0.0.1:8096/v1/query/<view_name>` (body `{{}}`, header `tailscale-user-login`). If query returns 404 (pending approval), show a friendly 'Pending view approval in Portal -> Data Views' message with a Propose/Retry button."
         );
         match Command::new("claude").args(["-p", &gen_prompt]).output() {
             Ok(out) if out.status.success() => {

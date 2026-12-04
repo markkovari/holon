@@ -36,7 +36,7 @@ pub let index_html : String =
   #|  <div class="header">
   #|    <div>
   #|      <h1>Team Kudos Wall</h1>
-  #|      <div class="sub">Persisted in PostgreSQL (comp-datalake · app_team_kudos.records) · signed in as <span id="whoami">…</span></div>
+  #|      <div class="sub">Persisted via holon:datalake/app-db WIT (zero HTTP egress · app_team_kudos.kudos) · signed in as <span id="whoami">…</span></div>
   #|    </div>
   #|    <span class="badge">🌙 MoonBit · wasm32-wasip2</span>
   #|  </div>

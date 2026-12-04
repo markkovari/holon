@@ -1,7 +1,8 @@
 import {
   "holon/team-kudos/interface/wasi/http/types" @types,
-  "holon/team-kudos/interface/wasi/http/outgoing-handler" @outgoing,
   "holon/team-kudos/interface/wasi/io/streams" @streams,
+  "holon/team-kudos/interface/holon/datalake/app-db" @db,
+  "holon/team-kudos/interface/holon/datalake/types" @dbtypes,
   "moonbitlang/core/encoding/utf8" @utf8,
   "moonbitlang/core/json" @json,
 }

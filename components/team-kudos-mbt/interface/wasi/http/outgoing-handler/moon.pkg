@@ -1,5 +1,0 @@
-import {
-  "holon/team-kudos/interface/wasi/http/types" @types,
-}
-
-warnings = "-44"

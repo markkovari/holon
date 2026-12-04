@@ -79,7 +79,7 @@ fn from_fixed_chunks(chunks : Array[FixedArray[Byte]]) -> Bytes {
 }
 
 ///|
-fn read_incoming_body(body : @types.IncomingBody) -> Bytes {
+pub fn read_incoming_body(body : @types.IncomingBody) -> Bytes {
   guard body.stream() is Ok(stream) else {
     let _ = @types.IncomingBody::finish(body)
     return b""
@@ -150,56 +150,8 @@ pub fn send_response(
       }
       ignore(@types.OutgoingBody::finish(out_body, None))
     }
-    Err(_) =>
-      @types.ResponseOutparam::set(response_out, Ok(resp))
+    Err(_) => @types.ResponseOutparam::set(response_out, Ok(resp))
   }
-}
-
-///|
-pub fn datalake_request(
-  meth : @types.Method,
-  path : String,
-  caller : String,
-  body_bytes : Bytes,
-) -> (UInt, Bytes) {
-  let headers = match
-    @types.Fields::from_list([
-      ("content-type", to_fixed(b"application/json")),
-      ("tailscale-user-login", to_fixed(utf8_bytes(caller))),
-    ]) {
-    Ok(h) => h
-    Err(_) => @types.Fields::fields()
-  }
-  let req = @types.OutgoingRequest::outgoing_request(headers)
-  ignore(req.set_method(meth))
-  ignore(req.set_scheme(Some(@types.Scheme::Http)))
-  ignore(req.set_authority(Some("127.0.0.1:8096")))
-  ignore(req.set_path_with_query(Some(path)))
-  if body_bytes.length() > 0 {
-    if req.body() is Ok(b) {
-      if b.write() is Ok(s) {
-        write_all_chunked(s, body_bytes)
-        s.drop()
-      }
-      ignore(@types.OutgoingBody::finish(b, None))
-    }
-  }
-  guard @outgoing.handle(req, None) is Ok(fut) else { return (502U, b"") }
-  let pollable = fut.subscribe()
-  pollable.block()
-  pollable.drop()
-  guard fut.get() is Some(Ok(Ok(resp))) else {
-    fut.drop()
-    return (502U, b"")
-  }
-  let status = resp.status()
-  let bytes = match resp.consume() {
-    Ok(b) => read_incoming_body(b)
-    Err(_) => b""
-  }
-  resp.drop()
-  fut.drop()
-  (status, bytes)
 }
 
 ///|

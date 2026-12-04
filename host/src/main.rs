@@ -1,6 +1,7 @@
 //! Native wasmtime host for composed components: one `--component`, or every tenant on the node with `--lattice-nats` (ADR-0021, 0023).
 
 mod agent;
+mod datalake;
 mod idempotency;
 mod kv;
 mod kvcache;
@@ -49,6 +50,25 @@ mod bindings {
         imports: {
             default: trappable,
             "comp:secrets/reader.reveal": async | trappable,
+            "holon:datalake/app-db.get-engine-info": async | trappable,
+            "holon:datalake/app-db.query": async | trappable,
+            "holon:datalake/app-db.execute": async | trappable,
+            "holon:datalake/app-db.execute-batch": async | trappable,
+            "holon:datalake/app-db.explain": async | trappable,
+            "holon:datalake/app-db.put-record": async | trappable,
+            "holon:datalake/app-db.list-records": async | trappable,
+            "holon:datalake/app-db.delete-record": async | trappable,
+            "holon:datalake/admin.metadata-json": async | trappable,
+            "holon:datalake/admin.list-views": async | trappable,
+            "holon:datalake/admin.propose-view": async | trappable,
+            "holon:datalake/admin.approve-view": async | trappable,
+            "holon:datalake/admin.list-audit": async | trappable,
+            "holon:datalake/admin.migrate-app": async | trappable,
+            "holon:datalake/admin.inspect-schema": async | trappable,
+            "holon:datalake/admin.archive-app": async | trappable,
+            "holon:datalake/admin.purge-app": async | trappable,
+            "holon:datalake/admin.cleanup": async | trappable,
+            "analytics:query/reader.query-view": async | trappable,
         },
         with: {
             // wasmtime >=34 keys a resource as `interface.resource`, not `interface/resource`.
@@ -59,10 +79,13 @@ mod bindings {
     });
 }
 
+use bindings::analytics::query::reader as query_reader;
 use bindings::cache::store::sink as cache_sink;
 use bindings::cache::store::source as cache_source;
 use bindings::comp::secrets::reader;
 use bindings::comp::store::cas;
+use bindings::holon::datalake::admin as datalake_admin;
+use bindings::holon::datalake::app_db as datalake_app_db;
 use bindings::wasi::config::store as config;
 use bindings::wasi::keyvalue::atomics;
 use bindings::wasi::keyvalue::batch;
@@ -82,6 +105,7 @@ pub struct Instance {
     pub remotes: std::collections::BTreeMap<String, rpc::RpcClient>,
     /// Replicas asked for. One `InstancePre` serves them all; tracked because the reconciler counts per node.
     pub count: u32,
+    pub datalake: datalake::DatalakeConfig,
 }
 
 /// The HTTP door, p2 `incoming-handler@0.2` or p3 `handler@0.3.0`, picked from the component itself.
@@ -104,6 +128,7 @@ pub(crate) struct P3Stores {
     cache_backing: CacheBacking,
     remotes: std::collections::BTreeMap<String, rpc::RpcClient>,
     platform_url: String,
+    datalake: datalake::DatalakeConfig,
 }
 
 struct P3Expiration {
@@ -154,7 +179,7 @@ struct P3WorkerState {
 
 impl wasmtime_wasi_http::handler::WorkerState for P3WorkerState {
     type StoreData = Host;
-    type RequestData = SharedScope;
+    type RequestData = (SharedScope, datalake::CallerContext);
 
     fn should_accept_request(
         &self,
@@ -174,11 +199,13 @@ impl wasmtime_wasi_http::handler::WorkerState for P3WorkerState {
     fn on_request_start(
         &self,
         mut store: wasmtime::StoreContextMut<'_, Self::StoreData>,
-        scope: Self::RequestData,
+        req_data: Self::RequestData,
         _task_group: wasmtime::component::TaskGroupId,
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = ()> + 'static + Send + Sync>> {
+        let (scope, caller) = req_data;
         let timeout = std::time::Duration::from_millis(scope.request_timeout_ms);
         store.data_mut().set_scope(scope);
+        store.data_mut().caller = caller;
         Box::pin(tokio::time::sleep(timeout))
     }
 
@@ -206,6 +233,8 @@ impl wasmtime_wasi_http::handler::HandlerState for P3Stores {
             self.cache_backing.clone(),
             self.remotes.clone(),
             self.platform_url.clone(),
+            self.datalake.clone(),
+            datalake::CallerContext::default(),
         );
         let service = self.pre.instantiate_async(&mut store).await?;
         let request_timeout = std::time::Duration::from_millis(self.scope.request_timeout_ms);
@@ -257,6 +286,8 @@ struct Host {
     limits: wasmtime::StoreLimits,
     /// `Solo` off a lattice, so the single-app lane needs no broker.
     rpc: rpc::RpcCtx,
+    datalake: datalake::DatalakeConfig,
+    caller: datalake::CallerContext,
 }
 
 impl Host {
@@ -871,6 +902,21 @@ struct Args {
     /// Application name. See `--tenant`.
     #[arg(long, default_value = "app")]
     app: String,
+    /// Explicit app slug bound to `holon:datalake/app-db` (fail closed if unset).
+    #[arg(long)]
+    app_slug: Option<String>,
+    /// Internal `comp-datalake` RPC base URL (e.g. `http://127.0.0.1:8096`).
+    #[arg(long, env = "HOLON_DATALAKE_URL")]
+    datalake_url: Option<String>,
+    /// Datalake engine dialect (`postgres` or `clickhouse`).
+    #[arg(long, default_value = "postgres")]
+    datalake_engine: String,
+    /// Grant `holon:datalake/admin` to this component (Portal only).
+    #[arg(long)]
+    datalake_admin: bool,
+    /// Optional explicit fallback caller identity when Tailscale headers are absent (dev/tests only).
+    #[arg(long)]
+    dev_caller: Option<String>,
     /// Config for `wasi:config`, repeatable: `--config grace-period-secs=5`.
     #[arg(long = "config", value_parser = parse_kv)]
     configs: Vec<(String, String)>,
@@ -964,7 +1010,7 @@ fn parse_config_file(text: &str) -> std::result::Result<Vec<(String, String)>, S
 }
 
 /// The one place host capabilities are granted; must agree with `agent::HOST_IFACES`.
-pub(crate) fn build_linker(engine: &Engine) -> Result<Linker<Host>> {
+pub(crate) fn build_linker(engine: &Engine, allow_datalake_admin: bool) -> Result<Linker<Host>> {
     let mut linker: Linker<Host> = Linker::new(engine);
     wasmtime_wasi::p2::add_to_linker_async(&mut linker)?;
     wasmtime_wasi_http::p2::add_only_http_to_linker_async(&mut linker)?;
@@ -981,6 +1027,11 @@ pub(crate) fn build_linker(engine: &Engine) -> Result<Linker<Host>> {
     cache_sink::add_to_linker::<_, HasSelf<Host>>(&mut linker, |h| h)?;
     reader::add_to_linker::<_, HasSelf<Host>>(&mut linker, |h| h)?;
     cas::add_to_linker::<_, HasSelf<Host>>(&mut linker, |h| h)?;
+    datalake_app_db::add_to_linker::<_, HasSelf<Host>>(&mut linker, |h| h)?;
+    query_reader::add_to_linker::<_, HasSelf<Host>>(&mut linker, |h| h)?;
+    if allow_datalake_admin {
+        datalake_admin::add_to_linker::<_, HasSelf<Host>>(&mut linker, |h| h)?;
+    }
     Ok(linker)
 }
 
@@ -1247,9 +1298,24 @@ async fn main() -> Result<()> {
                     (c, false)
                 };
             let load_dur = t0_load.elapsed();
+            let datalake_cfg = datalake::DatalakeConfig {
+                url: args.datalake_url.clone(),
+                app_slug: args.app_slug.clone().or_else(|| {
+                    if args.app != "app" {
+                        Some(args.app.clone())
+                    } else {
+                        None
+                    }
+                }),
+                engine: args.datalake_engine.clone(),
+                admin: args.datalake_admin,
+                dev_caller: args.dev_caller.clone(),
+            };
             let pre = Some(
-                HttpPre::new(build_linker(&engine)?.instantiate_pre(&component)?)
-                    .context("component exports neither wasi:http/incoming-handler nor handler")?,
+                HttpPre::new(
+                    build_linker(&engine, datalake_cfg.admin)?.instantiate_pre(&component)?,
+                )
+                .context("component exports neither wasi:http/incoming-handler nor handler")?,
             );
             let id = scope.id();
             instances.write().unwrap().insert(
@@ -1260,6 +1326,7 @@ async fn main() -> Result<()> {
                     pre,
                     remotes: Default::default(),
                     count: 1,
+                    datalake: datalake_cfg,
                 }),
             );
             // Catch-all only in solo mode: on a lattice a fallback would route one tenant's traffic to another.
@@ -1561,6 +1628,7 @@ fn wasi_ctx(scope: &SharedScope) -> WasiCtx {
 }
 
 /// Shared by the HTTP and wRPC paths so the tenant boundary, caps and allow-list cannot diverge (ADR-0023).
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn store_for(
     engine: &Engine,
     scope: SharedScope,
@@ -1569,6 +1637,8 @@ pub(crate) fn store_for(
     remotes: std::collections::BTreeMap<String, rpc::RpcClient>,
     // Empty in solo mode, where nothing is granted.
     platform_url: String,
+    datalake: datalake::DatalakeConfig,
+    caller: datalake::CallerContext,
 ) -> Store<Host> {
     let (mem_cap, slice_ms) = (scope.mem_cap, scope.slice_ms);
     let host = Host {
@@ -1599,6 +1669,8 @@ pub(crate) fn store_for(
                     .unwrap_or(30),
             )),
         ),
+        datalake,
+        caller,
     };
     let mut store = Store::new(engine, host);
     store.limiter(move |h| &mut h.limits);
@@ -1632,6 +1704,11 @@ async fn handle_request(
         idempotency::IdempotencyCheck::Proceed(res) => res,
     };
 
+    let caller = datalake::CallerContext::from_headers(
+        req.headers(),
+        instance.datalake.dev_caller.as_deref(),
+    );
+
     let pre = match instance.pre.as_ref() {
         None => anyhow::bail!(
             "{} serves no HTTP; it is reachable through links only",
@@ -1648,9 +1725,10 @@ async fn handle_request(
                     cache_backing: instance.cache_backing.clone(),
                     remotes: instance.remotes.clone(),
                     platform_url: platform_url.clone(),
+                    datalake: instance.datalake.clone(),
                 })
             });
-            let mut resp = handle_request_p3(handler, req, active_scope, timeout).await?;
+            let mut resp = handle_request_p3(handler, req, (active_scope, caller), timeout).await?;
             if let Some(ref t) = ambient_tenant {
                 if let Ok(v) = hyper::header::HeaderValue::from_str(t) {
                     resp.headers_mut().insert("x-ambient-tenant", v);
@@ -1668,6 +1746,8 @@ async fn handle_request(
         instance.cache_backing.clone(),
         instance.remotes.clone(),
         platform_url,
+        instance.datalake.clone(),
+        caller,
     );
 
     let (sender, receiver) = tokio::sync::oneshot::channel();
@@ -1716,13 +1796,13 @@ async fn handle_request(
 async fn handle_request_p3(
     handler: &P3Handler,
     req: hyper::Request<hyper::body::Incoming>,
-    scope: SharedScope,
+    req_data: (SharedScope, datalake::CallerContext),
     timeout: std::time::Duration,
 ) -> Result<hyper::Response<HyperOutgoingBody>> {
     use http_body_util::BodyExt;
 
     let req = req.map(|b| b.map_err(HttpError::from).boxed_unsync());
-    match tokio::time::timeout(timeout, handler.handle(scope, req)).await {
+    match tokio::time::timeout(timeout, handler.handle(req_data, req)).await {
         Ok(Ok(res)) => Ok(res),
         Ok(Err(e)) if e.is::<wasmtime_wasi_http::handler::ExpirationError>() => {
             let mut resp = hyper::Response::new(
