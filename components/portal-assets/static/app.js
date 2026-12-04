@@ -38,7 +38,7 @@ async function loadApps() {
           <div class="meta-row">${app.description || 'Holon managed workload'}</div>
           ${app.name === 'portal'
             ? `<span class="app-url">${app.url}</span>`
-            : `<a class="app-url" href="/?app=${encodeURIComponent(app.name)}" onclick="event.preventDefault(); openApp('${app.name}', '${app.url}')">${app.url}</a>`}
+            : `<a class="app-url" href="/?app=${encodeURIComponent(app.name)}" onclick="event.preventDefault(); openApp('${app.name}', '/apps/${encodeURIComponent(app.name)}')">${app.url}</a>`}
           <div class="meta-row">Data: ${app.data_source || 'shared-analytics'} · Triggers: ${triggers}</div>
           <div class="meta-row">Walgit: ${app.walgit_commit || 'untracked'}</div>
         </div>
