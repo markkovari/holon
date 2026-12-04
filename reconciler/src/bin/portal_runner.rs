@@ -189,79 +189,275 @@ fn port_for_slug(slug: &str) -> u16 {
     3100 + (slug.bytes().map(|b| b as u16).sum::<u16>() % 800)
 }
 
-async fn run_build_and_deploy(state: &AppState, slug: &str, prompt: &str, profile: &str) {
+struct AppRuntimeSpec {
+    port: u16,
+    artifact: String,
+    static_dir: Option<String>,
+    exists: bool,
+}
+
+fn read_existing_spec(repo_root: &Path, slug: &str) -> AppRuntimeSpec {
+    let app_toml_path = repo_root.join("apps").join(format!("{slug}.toml"));
+    if let Ok(raw) = fs::read_to_string(&app_toml_path) {
+        if let Ok(val) = toml::from_str::<toml::Value>(&raw) {
+            let port = val
+                .get("port")
+                .and_then(|v| v.as_integer())
+                .map(|p| p as u16)
+                .filter(|&p| p > 0)
+                .unwrap_or_else(|| port_for_slug(slug));
+            let artifact = val
+                .get("artifact")
+                .and_then(|v| v.as_str())
+                .map(ToString::to_string)
+                .unwrap_or_else(|| {
+                    format!(
+                        "components/{slug}-domain/target/wasm32-wasip2/release/{}_domain.wasm",
+                        slug.replace('-', "_")
+                    )
+                });
+            let static_dir =
+                val.get("static_dir").and_then(|v| v.as_str()).map(ToString::to_string);
+            return AppRuntimeSpec { port, artifact, static_dir, exists: true };
+        }
+    }
+    AppRuntimeSpec {
+        port: port_for_slug(slug),
+        artifact: format!(
+            "components/{slug}-domain/target/wasm32-wasip2/release/{}_domain.wasm",
+            slug.replace('-', "_")
+        ),
+        static_dir: None,
+        exists: false,
+    }
+}
+
+async fn verify_staging_health(
+    host_bin: &Path,
+    repo_root: &Path,
+    spec: &AppRuntimeSpec,
+) -> Result<(), String> {
+    let staging_port = spec.port.saturating_add(10000);
+    let staging_addr = format!("127.0.0.1:{staging_port}");
+    let mut cmd = Command::new(host_bin);
+    cmd.args([
+        "--addr",
+        &staging_addr,
+        "--kv",
+        "sqlite",
+        "--allow-private-egress",
+        "--egress",
+        "127.0.0.1:8096",
+        "--component",
+        &spec.artifact,
+    ]);
+    if let Some(ref dir) = spec.static_dir {
+        cmd.args(["--static-dir", dir]);
+    }
+    let mut child = cmd
+        .current_dir(repo_root)
+        .spawn()
+        .map_err(|e| format!("staging holon-host failed to spawn: {e}"))?;
+
+    let client = reqwest::Client::new();
+    let health_url = format!("http://{staging_addr}/healthz");
+    let mut ok = false;
+    for _ in 0..15 {
+        tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+        if let Ok(resp) = client.get(&health_url).send().await {
+            if resp.status().is_success() {
+                ok = true;
+                break;
+            }
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    if ok {
+        Ok(())
+    } else {
+        Err(format!("staging /healthz check failed on {staging_addr}"))
+    }
+}
+
+async fn run_build_and_deploy(
+    state: &AppState,
+    slug: &str,
+    prompt: &str,
+    profile: &str,
+    backup_src: Option<String>,
+) {
     let target_dir = state.repo_root.join("components").join(format!("{slug}-domain"));
-    let port = port_for_slug(slug);
-    let artifact_rel = format!(
-        "components/{slug}-domain/target/wasm32-wasip2/release/{}_domain.wasm",
-        slug.replace('-', "_")
-    );
+    let lib_rs_path = target_dir.join("src/lib.rs");
+    let restore_backup = || {
+        if let Some(ref orig) = backup_src {
+            let _ = fs::write(&lib_rs_path, orig);
+        }
+    };
+
+    let spec = read_existing_spec(&state.repo_root, slug);
+    let is_standalone = fs::read_to_string(target_dir.join("Cargo.toml"))
+        .map(|c| c.contains("[workspace]"))
+        .unwrap_or(false);
 
     push_job_log(state, slug, "building", "[build] Compiling wasm32-wasip2...".to_string());
-    let build_out = Command::new("cargo")
-        .args(["build", "--target", "wasm32-wasip2", "--release"])
-        .current_dir(&target_dir)
-        .output();
+    let build_out = if is_standalone {
+        Command::new("cargo")
+            .args(["build", "--target", "wasm32-wasip2", "--release"])
+            .current_dir(&target_dir)
+            .output()
+    } else {
+        Command::new("cargo")
+            .args([
+                "build",
+                "--manifest-path",
+                "components/Cargo.toml",
+                "--target",
+                "wasm32-wasip2",
+                "--release",
+                "-p",
+                &format!("{slug}-domain"),
+            ])
+            .current_dir(&state.repo_root)
+            .output()
+    };
 
     match build_out {
         Ok(out) if out.status.success() => {
             push_job_log(
                 state,
                 slug,
-                "deploying",
+                "building",
                 "[build] Compiled wasm32-wasip2 artifact".to_string(),
             );
         }
         Ok(out) => {
+            restore_backup();
             let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-            fail_job(state, slug, "build-failed", stderr);
+            fail_job(
+                state,
+                slug,
+                "build-failed",
+                format!("build failed (restored previous version): {stderr}"),
+            );
             return;
         }
         Err(e) => {
+            restore_backup();
             fail_job(state, slug, "build-failed", format!("cargo exec failed: {e}"));
             return;
         }
     }
 
-    let tailnet_host =
-        std::env::var("TAILNET_HOST").unwrap_or_else(|_| "csatapaci.tail3a9c.ts.net".to_string());
-    let app_toml = format!(
-        "name = \"{slug}\"\ndomain = \"{tailnet_host}/apps/{slug}\"\nartifact = \"{artifact_rel}\"\nport = {port}\nkv = \"sqlite\"\n\n[config]\nprompt = {:?}\nprofile = {:?}\n",
-        prompt, profile
-    );
-    let app_toml_path = state.repo_root.join("apps").join(format!("{slug}.toml"));
-    if let Err(e) = fs::write(&app_toml_path, app_toml) {
-        fail_job(state, slug, "deploy-failed", format!("manifest write failed: {e}"));
-        return;
+    if spec.artifact.ends_with(".composed.wasm") {
+        push_job_log(
+            state,
+            slug,
+            "building",
+            format!("[compose] Running cargo xtask compose {slug}..."),
+        );
+        let compose_out = Command::new("cargo")
+            .args(["xtask", "compose", slug])
+            .current_dir(&state.repo_root)
+            .output();
+        match compose_out {
+            Ok(out) if out.status.success() => {
+                let ui_dir = state.repo_root.join(format!("examples/{slug}/ui"));
+                if ui_dir.is_dir() {
+                    let _ = Command::new("npm")
+                        .args([
+                            "--prefix",
+                            ui_dir.to_str().unwrap_or(""),
+                            "run",
+                            "build",
+                            "--",
+                            &format!("--base=/apps/{slug}/"),
+                        ])
+                        .current_dir(&state.repo_root)
+                        .output();
+                }
+            }
+            Ok(out) => {
+                restore_backup();
+                fail_job(
+                    state,
+                    slug,
+                    "build-failed",
+                    format!(
+                        "compose failed (restored previous version): {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    ),
+                );
+                return;
+            }
+            Err(e) => {
+                restore_backup();
+                fail_job(state, slug, "build-failed", format!("compose exec failed: {e}"));
+                return;
+            }
+        }
     }
-    push_job_log(state, slug, "deploying", format!("[manifest] Wrote {}", app_toml_path.display()));
-
-    // Stop previous host on that port if running
-    let addr = format!("127.0.0.1:{port}");
-    let _ = Command::new("pkill").args(["-f", &addr]).output();
 
     let host_bin = state.repo_root.join("target/release/holon-host");
-    match Command::new(&host_bin)
-        .args([
-            "--addr",
-            &addr,
-            "--kv",
-            "sqlite",
-            "--allow-private-egress",
-            "--egress",
-            "127.0.0.1:8096",
-            "--component",
-            &artifact_rel,
-        ])
-        .current_dir(&state.repo_root)
-        .spawn()
-    {
+    push_job_log(
+        state,
+        slug,
+        "verifying",
+        "[verify] Staging health check (/healthz)...".to_string(),
+    );
+    if let Err(err) = verify_staging_health(&host_bin, &state.repo_root, &spec).await {
+        restore_backup();
+        fail_job(state, slug, "verify-failed", format!("{err} (kept live version intact)"));
+        return;
+    }
+    push_job_log(state, slug, "deploying", "[verify] Staging /healthz passed".to_string());
+
+    let tailnet_host =
+        std::env::var("TAILNET_HOST").unwrap_or_else(|_| "csatapaci.tail3a9c.ts.net".to_string());
+    if !spec.exists {
+        let app_toml = format!(
+            "name = \"{slug}\"\ndomain = \"{tailnet_host}/apps/{slug}\"\nartifact = \"{}\"\nport = {}\nkv = \"sqlite\"\n\n[config]\nprompt = {:?}\nprofile = {:?}\n",
+            spec.artifact, spec.port, prompt, profile
+        );
+        let app_toml_path = state.repo_root.join("apps").join(format!("{slug}.toml"));
+        if let Err(e) = fs::write(&app_toml_path, app_toml) {
+            fail_job(state, slug, "deploy-failed", format!("manifest write failed: {e}"));
+            return;
+        }
+        push_job_log(
+            state,
+            slug,
+            "deploying",
+            format!("[manifest] Wrote {}", app_toml_path.display()),
+        );
+    }
+
+    // Only now swap the live process since build + staging /healthz passed
+    let addr = format!("127.0.0.1:{}", spec.port);
+    let _ = Command::new("pkill").args(["-f", &addr]).output();
+
+    let mut cmd = Command::new(&host_bin);
+    cmd.args([
+        "--addr",
+        &addr,
+        "--kv",
+        "sqlite",
+        "--allow-private-egress",
+        "--egress",
+        "127.0.0.1:8096",
+        "--component",
+        &spec.artifact,
+    ]);
+    if let Some(ref dir) = spec.static_dir {
+        cmd.args(["--static-dir", dir]);
+    }
+    match cmd.current_dir(&state.repo_root).spawn() {
         Ok(child) => {
             push_job_log(
                 state,
                 slug,
                 "deploying",
-                format!("[deploy] Started holon-host (pid {}) on {addr} (kv=sqlite, egress=comp-datalake)", child.id()),
+                format!("[deploy] Started holon-host (pid {}) on {addr}", child.id()),
             );
         }
         Err(e) => {
@@ -272,7 +468,7 @@ async fn run_build_and_deploy(state: &AppState, slug: &str, prompt: &str, profil
 
     let path_prefix = format!("/apps/{slug}");
     match Command::new("tailscale")
-        .args(["serve", "--bg", "--set-path", &path_prefix, &port.to_string()])
+        .args(["serve", "--bg", "--set-path", &path_prefix, &spec.port.to_string()])
         .output()
     {
         Ok(out) if out.status.success() => {
@@ -398,7 +594,7 @@ async fn create_app(
                 );
             }
         }
-        run_build_and_deploy(&state_bg, &slug_bg, &prompt_bg, &profile).await;
+        run_build_and_deploy(&state_bg, &slug_bg, &prompt_bg, &profile, None).await;
     });
 
     (
@@ -475,7 +671,8 @@ async fn edit_app(
                 return;
             }
         }
-        run_build_and_deploy(&state_bg, &slug_bg, &prompt_bg, "unrestricted").await;
+        run_build_and_deploy(&state_bg, &slug_bg, &prompt_bg, "unrestricted", Some(current_src))
+            .await;
     });
 
     (StatusCode::ACCEPTED, Json(json!({ "slug": slug, "stage": "generating" })))
