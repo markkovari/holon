@@ -296,6 +296,41 @@ async fn run_build_and_deploy(
     };
 
     let spec = read_existing_spec(&state.repo_root, slug);
+
+    // Pre-deploy step: provision isolated versioned PostgreSQL schema (`app_<slug>`) in comp-datalake
+    push_job_log(
+        state,
+        slug,
+        "provisioning",
+        format!("[datalake] Provisioning versioned schema app_{}...", slug.replace('-', "_")),
+    );
+    let client = reqwest::Client::new();
+    match client
+        .post(format!("http://127.0.0.1:8096/v1/app/{slug}/provision"))
+        .header("tailscale-user-login", "portal-runner")
+        .send()
+        .await
+    {
+        Ok(resp) if resp.status().is_success() => {
+            let body = resp.text().await.unwrap_or_default();
+            push_job_log(state, slug, "provisioning", format!("[datalake] Ready: {body}"));
+        }
+        Ok(resp) => {
+            restore_backup();
+            fail_job(
+                state,
+                slug,
+                "datalake-failed",
+                format!("comp-datalake provision returned {}", resp.status()),
+            );
+            return;
+        }
+        Err(e) => {
+            restore_backup();
+            fail_job(state, slug, "datalake-failed", format!("comp-datalake unreachable: {e}"));
+            return;
+        }
+    }
     let is_standalone = fs::read_to_string(target_dir.join("Cargo.toml"))
         .map(|c| c.contains("[workspace]"))
         .unwrap_or(false);

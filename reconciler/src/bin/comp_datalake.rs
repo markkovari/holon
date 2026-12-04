@@ -350,6 +350,54 @@ async fn list_audit(State(state): State<Arc<DatalakeState>>) -> (StatusCode, Jso
     }
 }
 
+fn schema_for_app(slug: &str) -> String {
+    let clean: String = slug
+        .chars()
+        .map(|c| if c.is_ascii_alphanumeric() { c.to_ascii_lowercase() } else { '_' })
+        .collect();
+    format!("app_{clean}")
+}
+
+fn ensure_app_schema(db_url: &str, slug: &str, version: i32) -> Result<String, String> {
+    let schema = schema_for_app(slug);
+    let sql = format!(
+        "CREATE SCHEMA IF NOT EXISTS {schema}; \
+         CREATE TABLE IF NOT EXISTS {schema}.schema_versions (version INT PRIMARY KEY, applied_at TIMESTAMPTZ DEFAULT now()); \
+         INSERT INTO {schema}.schema_versions (version) VALUES ({version}) ON CONFLICT DO NOTHING; \
+         CREATE TABLE IF NOT EXISTS {schema}.records ( \
+             id SERIAL PRIMARY KEY, \
+             version INT NOT NULL DEFAULT {version}, \
+             kind TEXT NOT NULL DEFAULT 'default', \
+             owner TEXT NOT NULL, \
+             data JSONB NOT NULL, \
+             created_at TIMESTAMPTZ DEFAULT now() \
+         );"
+    );
+    run_psql(db_url, &sql)?;
+    Ok(schema)
+}
+
+async fn provision_app_schema(
+    State(state): State<Arc<DatalakeState>>,
+    Path(app_slug): Path<String>,
+    headers: HeaderMap,
+) -> (StatusCode, Json<Value>) {
+    let Some(ref db_url) = state.database_url else {
+        return (
+            StatusCode::SERVICE_UNAVAILABLE,
+            Json(json!({ "error": "DATABASE_URL not configured" })),
+        );
+    };
+    let actor = caller_from_headers(&headers).unwrap_or_else(|| "portal-runner".to_string());
+    match ensure_app_schema(db_url, &app_slug, 1) {
+        Ok(schema) => {
+            write_audit(db_url, &actor, "provision_schema", &schema, "ok");
+            (StatusCode::OK, Json(json!({ "ok": true, "schema": schema, "version": 1 })))
+        }
+        Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))),
+    }
+}
+
 async fn list_app_records(
     State(state): State<Arc<DatalakeState>>,
     Path(app_slug): Path<String>,
@@ -360,14 +408,16 @@ async fn list_app_records(
             Json(json!({ "error": "DATABASE_URL not configured" })),
         );
     };
-    let safe_app = sql_escape(&app_slug);
+    let Ok(schema) = ensure_app_schema(db_url, &app_slug, 1) else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({ "error": "failed to ensure app schema" })));
+    };
     let sql = format!(
-        "SELECT coalesce(json_agg(t), '[]'::json) FROM (SELECT id, owner, data, created_at FROM datalake_records WHERE app = '{safe_app}' ORDER BY id DESC LIMIT 100) t;"
+        "SELECT coalesce(json_agg(t), '[]'::json) FROM (SELECT id, version, kind, owner, data, created_at FROM {schema}.records ORDER BY id DESC LIMIT 100) t;"
     );
     match run_psql(db_url, &sql) {
         Ok(raw) => {
             let rows: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!([]));
-            (StatusCode::OK, Json(json!({ "records": rows })))
+            (StatusCode::OK, Json(json!({ "schema": schema, "records": rows })))
         }
         Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))),
     }
@@ -385,22 +435,29 @@ async fn insert_app_record(
             Json(json!({ "error": "DATABASE_URL not configured" })),
         );
     };
+    let Ok(schema) = ensure_app_schema(db_url, &app_slug, 1) else {
+        return (StatusCode::BAD_GATEWAY, Json(json!({ "error": "failed to ensure app schema" })));
+    };
     let owner = caller_from_headers(&headers).unwrap_or_else(|| "anonymous".to_string());
+    let kind = data.get("kind").and_then(|v| v.as_str()).unwrap_or("default");
     let sql = format!(
-        "INSERT INTO datalake_records (app, owner, data) VALUES ('{}', '{}', '{}'::jsonb) RETURNING id;",
-        sql_escape(&app_slug),
+        "INSERT INTO {schema}.records (version, kind, owner, data) VALUES (1, '{}', '{}', '{}'::jsonb) RETURNING id;",
+        sql_escape(kind),
         sql_escape(&owner),
         sql_escape(&data.to_string())
     );
     match run_psql(db_url, &sql) {
         Ok(raw) => {
-            write_audit(db_url, &owner, "insert_record", &app_slug, "ok");
+            write_audit(db_url, &owner, "insert_record", &schema, "ok");
             let _ = state.events_tx.send(
-                json!({ "event": "record.created", "app": app_slug, "owner": owner }).to_string(),
+                json!({ "event": "record.created", "app": app_slug, "schema": schema, "owner": owner })
+                    .to_string(),
             );
             (
                 StatusCode::CREATED,
-                Json(json!({ "ok": true, "id": raw.lines().last().unwrap_or("") })),
+                Json(
+                    json!({ "ok": true, "schema": schema, "id": raw.lines().last().unwrap_or("") }),
+                ),
             )
         }
         Err(err) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": err }))),
@@ -441,6 +498,7 @@ async fn main() -> anyhow::Result<()> {
         .route("/v1/views/{view_name}/approve", post(approve_view))
         .route("/v1/audit", get(list_audit))
         .route("/v1/events", get(sse_events))
+        .route("/v1/app/{app_slug}/provision", post(provision_app_schema))
         .route("/v1/app/{app_slug}/records", get(list_app_records).post(insert_app_record))
         .with_state(state);
 
