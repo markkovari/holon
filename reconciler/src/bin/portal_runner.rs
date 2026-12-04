@@ -623,6 +623,45 @@ async fn run_build_and_deploy(
     finish_job(state, slug, format!("https://{tailnet_host}{path_prefix}"));
 }
 
+fn save_prompt_history(repo_root: &Path, slug: &str, kind: &str, prompt: &str) {
+    let path = repo_root.join("apps").join(format!("{slug}.prompts.json"));
+    let mut list: Vec<Value> = fs::read_to_string(&path)
+        .ok()
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default();
+    let ts = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    list.push(json!({ "kind": kind, "prompt": prompt, "ts": ts }));
+    let _ = fs::write(&path, serde_json::to_string_pretty(&list).unwrap_or_default());
+}
+
+fn ensure_outgoing_handler_wit(repo_root: &Path, slug: &str) {
+    let wit_path = repo_root.join("components").join(format!("{slug}-domain/wit/world.wit"));
+    if let Ok(wit) = fs::read_to_string(&wit_path) {
+        if !wit.contains("wasi:http/outgoing-handler") {
+            let patched = wit.replace(
+                "export wasi:http/incoming-handler@0.2.0;",
+                "import wasi:http/outgoing-handler@0.2.0;\n    export wasi:http/incoming-handler@0.2.0;",
+            );
+            let _ = fs::write(&wit_path, patched);
+        }
+    }
+}
+
+async fn app_prompts(
+    State(state): State<Arc<AppState>>,
+    AxumPath(slug): AxumPath<String>,
+) -> (StatusCode, Json<Value>) {
+    let path = state.repo_root.join("apps").join(format!("{slug}.prompts.json"));
+    let prompts: Value = fs::read_to_string(&path)
+        .ok()
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_else(|| json!([]));
+    (StatusCode::OK, Json(json!({ "slug": slug, "prompts": prompts })))
+}
+
 async fn create_app(
     State(state): State<Arc<AppState>>,
     Json(req): Json<CreateAppRequest>,
@@ -657,6 +696,8 @@ async fn create_app(
             cargo_raw.replace("name = \"app-starter\"", &format!("name = \"{slug}-domain\""));
         let _ = fs::write(&cargo_toml_path, updated);
     }
+
+    save_prompt_history(&state.repo_root, &slug, "create", &req.prompt);
 
     {
         let mut map = state.jobs.lock().unwrap();
@@ -745,6 +786,11 @@ async fn edit_app(
         );
     }
 
+    save_prompt_history(&state.repo_root, &slug, "create", &req.prompt);
+
+    save_prompt_history(&state.repo_root, &slug, "edit", &req.prompt);
+    ensure_outgoing_handler_wit(&state.repo_root, &slug);
+
     {
         let mut map = state.jobs.lock().unwrap();
         map.insert(
@@ -767,7 +813,7 @@ async fn edit_app(
             state_bg.repo_root.join("components").join(format!("{slug_bg}-domain/src/lib.rs"));
         let current_src = fs::read_to_string(&lib_rs_path).unwrap_or_default();
         let edit_prompt = format!(
-            "Modify this existing Rust Wasm component (components/{slug_bg}-domain/src/lib.rs) according to the user's request.\nOutput ONLY valid Rust code with NO markdown fences.\nNote: components/{slug_bg}-domain/wit/world.wit may not import outgoing-handler unless added; for PostgreSQL persistence use comp-datalake at http://127.0.0.1:8096/v1/app/{slug_bg}/records (GET/POST JSON) via wasi:http/outgoing-handler@0.2.0 if imported in wit/world.wit.\n\nCurrent code:\n{current_src}\n\nRequested change: {prompt_bg}"
+            "Modify this existing Rust Wasm component (components/{slug_bg}-domain/src/lib.rs) according to the user's request.\nOutput ONLY valid Rust code with NO markdown fences.\nPersistence: wit/world.wit imports `wasi:http/outgoing-handler@0.2.0`. NEVER store records only in memory (`thread_local!`/`OnceLock`). Use `comp-datalake` at `http://127.0.0.1:8096/v1/app/{slug_bg}/records` (GET returns {{\"records\":[...]}}, POST JSON inserts a persistent PostgreSQL record).\n\nCurrent code:\n{current_src}\n\nRequested change: {prompt_bg}"
         );
         match Command::new("claude").args(["-p", &edit_prompt]).output() {
             Ok(out) if out.status.success() => {
@@ -941,6 +987,7 @@ async fn main() -> anyhow::Result<()> {
     let app = Router::new()
         .route("/api/apps", get(list_apps).post(create_app))
         .route("/api/apps/{slug}/edit", post(edit_app))
+        .route("/api/apps/{slug}/prompts", get(app_prompts))
         .route("/api/apps/{slug}/status", get(app_status))
         .route("/api/views", get(list_views))
         .route("/api/views/{name}/approve", post(approve_view))
