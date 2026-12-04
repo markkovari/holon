@@ -432,9 +432,20 @@ async fn run_build_and_deploy(
         );
     }
 
-    // Only now swap the live process since build + staging /healthz passed
+    // Stop previous host on that port and wait until the port is actually free
     let addr = format!("127.0.0.1:{}", spec.port);
-    let _ = Command::new("pkill").args(["-f", &addr]).output();
+    if let Ok(out) = Command::new("lsof").args(["-t", "-i", &format!(":{}", spec.port)]).output() {
+        for pid in String::from_utf8_lossy(&out.stdout).split_whitespace() {
+            let _ = Command::new("kill").args(["-9", pid]).output();
+        }
+    }
+    let _ = Command::new("pkill").args(["-9", "-f", &addr]).output();
+    for _ in 0..20 {
+        if std::net::TcpStream::connect(&addr).is_err() {
+            break;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
 
     let mut cmd = Command::new(&host_bin);
     cmd.args([
@@ -453,6 +464,27 @@ async fn run_build_and_deploy(
     }
     match cmd.current_dir(&state.repo_root).spawn() {
         Ok(child) => {
+            let client = reqwest::Client::new();
+            let health_url = format!("http://{addr}/healthz");
+            let mut live_ok = false;
+            for _ in 0..20 {
+                tokio::time::sleep(std::time::Duration::from_millis(150)).await;
+                if let Ok(resp) = client.get(&health_url).send().await {
+                    if resp.status().is_success() {
+                        live_ok = true;
+                        break;
+                    }
+                }
+            }
+            if !live_ok {
+                fail_job(
+                    state,
+                    slug,
+                    "deploy-failed",
+                    format!("holon-host did not become healthy on {addr}"),
+                );
+                return;
+            }
             push_job_log(
                 state,
                 slug,
