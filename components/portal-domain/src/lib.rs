@@ -186,17 +186,23 @@ impl Guest for Component {
             return;
         }
 
-        if path == "/api/apps" {
+        if path == "/api/apps"
+            || path.starts_with("/api/apps/")
+            || path == "/api/views"
+            || path.starts_with("/api/views/")
+            || path == "/api/audit"
+            || path == "/api/agents"
+        {
             match method {
-                Method::Get => match proxy_runner(Method::Get, "/api/apps", &[]) {
+                Method::Get => match proxy_runner(Method::Get, path, &[]) {
                     Ok((status, bytes)) => send_response(response_out, status, "application/json", &bytes),
                     Err(err) => send_json(
                         response_out,
-                        200,
-                        &json!({"apps": [], "runner_error": err}),
+                        502,
+                        &json!({"error": err}),
                     ),
                 },
-                Method::Post => match proxy_runner(Method::Post, "/api/apps", &body_bytes) {
+                Method::Post => match proxy_runner(Method::Post, path, &body_bytes) {
                     Ok((status, bytes)) => send_response(response_out, status, "application/json", &bytes),
                     Err(err) => send_json(response_out, 502, &json!({"error": err})),
                 },

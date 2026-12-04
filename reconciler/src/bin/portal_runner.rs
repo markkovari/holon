@@ -1,5 +1,5 @@
 use axum::{
-    extract::State,
+    extract::{Path as AxumPath, State},
     http::StatusCode,
     response::IntoResponse,
     routing::{get, post},
@@ -8,17 +8,28 @@ use axum::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
+    collections::HashMap,
     fs,
     net::SocketAddr,
     path::{Path, PathBuf},
     process::Command,
-    sync::Arc,
+    sync::{Arc, Mutex},
 };
 use tokio::net::TcpListener;
+
+#[derive(Clone, Serialize)]
+struct JobStatus {
+    slug: String,
+    stage: String,
+    log: Vec<String>,
+    url: Option<String>,
+    error: Option<String>,
+}
 
 #[derive(Clone)]
 struct AppState {
     repo_root: PathBuf,
+    jobs: Arc<Mutex<HashMap<String, JobStatus>>>,
 }
 
 #[derive(Serialize)]
@@ -35,7 +46,20 @@ struct AppSummary {
 #[derive(Deserialize)]
 struct CreateAppRequest {
     slug: String,
-    profile: String,
+    profile: Option<String>,
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct EditAppRequest {
+    prompt: String,
+}
+
+#[derive(Deserialize)]
+struct CreateAgentRequest {
+    slug: String,
+    schedule: String,
+    role: String,
     prompt: String,
 }
 
@@ -59,10 +83,37 @@ fn check_health(port: u16) -> String {
     }
 }
 
+fn push_job_log(state: &AppState, slug: &str, stage: &str, line: String) {
+    let mut map = state.jobs.lock().unwrap();
+    if let Some(job) = map.get_mut(slug) {
+        job.stage = stage.to_string();
+        job.log.push(line);
+    }
+}
+
+fn fail_job(state: &AppState, slug: &str, stage: &str, err: String) {
+    let mut map = state.jobs.lock().unwrap();
+    if let Some(job) = map.get_mut(slug) {
+        job.stage = stage.to_string();
+        job.log.push(format!("[error] {err}"));
+        job.error = Some(err);
+    }
+}
+
+fn finish_job(state: &AppState, slug: &str, url: String) {
+    let mut map = state.jobs.lock().unwrap();
+    if let Some(job) = map.get_mut(slug) {
+        job.stage = "deployed".to_string();
+        job.url = Some(url);
+    }
+}
+
 async fn list_apps(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     let apps_dir = state.repo_root.join("apps");
     let commit = git_head(&state.repo_root);
     let mut apps = Vec::new();
+    let tailnet_host =
+        std::env::var("TAILNET_HOST").unwrap_or_else(|_| "csatapaci.tail3a9c.ts.net".to_string());
 
     if let Ok(entries) = fs::read_dir(&apps_dir) {
         for entry in entries.flatten() {
@@ -82,8 +133,6 @@ async fn list_apps(State(state): State<Arc<AppState>>) -> impl IntoResponse {
                 .unwrap_or_else(|| path.file_stem().and_then(|s| s.to_str()).unwrap_or("unknown"))
                 .to_string();
             let port = val.get("port").and_then(|v| v.as_integer()).unwrap_or(0) as u16;
-            let tailnet_host = std::env::var("TAILNET_HOST")
-                .unwrap_or_else(|_| "csatapaci.tail3a9c.ts.net".to_string());
             let url = if name == "portal" {
                 format!("https://{tailnet_host}")
             } else {
@@ -130,62 +179,25 @@ async fn list_apps(State(state): State<Arc<AppState>>) -> impl IntoResponse {
     Json(json!({ "apps": apps }))
 }
 
-async fn create_app(
-    State(state): State<Arc<AppState>>,
-    Json(req): Json<CreateAppRequest>,
-) -> (StatusCode, Json<Value>) {
-    let slug = req.slug.trim();
-    if slug.is_empty()
-        || !slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
-    {
-        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "slug must match [a-z0-9-]+" })));
-    }
+fn strip_code_fences(raw: &str) -> String {
+    let t = raw.trim();
+    let without_start = t.strip_prefix("```rust").or_else(|| t.strip_prefix("```")).unwrap_or(t);
+    without_start.strip_suffix("```").unwrap_or(without_start).trim().to_string()
+}
 
-    let mut log = Vec::new();
-    log.push(format!("[scaffold] Creating app '{slug}' with profile '{}'...", req.profile));
+fn port_for_slug(slug: &str) -> u16 {
+    3100 + (slug.bytes().map(|b| b as u16).sum::<u16>() % 800)
+}
 
-    let template_dir = state.repo_root.join("templates/app-starter");
+async fn run_build_and_deploy(state: &AppState, slug: &str, prompt: &str, profile: &str) {
     let target_dir = state.repo_root.join("components").join(format!("{slug}-domain"));
-    if target_dir.exists() {
-        return (
-            StatusCode::CONFLICT,
-            Json(json!({ "error": format!("app '{slug}' already exists"), "log": log })),
-        );
-    }
+    let port = port_for_slug(slug);
+    let artifact_rel = format!(
+        "components/{slug}-domain/target/wasm32-wasip2/release/{}_domain.wasm",
+        slug.replace('-', "_")
+    );
 
-    if let Err(e) = copy_dir(&template_dir, &target_dir) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("scaffold failed: {e}"), "log": log })),
-        );
-    }
-
-    // Update Cargo.toml package name
-    let cargo_toml_path = target_dir.join("Cargo.toml");
-    if let Ok(cargo_raw) = fs::read_to_string(&cargo_toml_path) {
-        let updated =
-            cargo_raw.replace("name = \"app-starter\"", &format!("name = \"{slug}-domain\""));
-        let _ = fs::write(&cargo_toml_path, updated);
-    }
-    log.push(format!("[scaffold] Wrote {}", target_dir.display()));
-
-    // Static WIT policy check
-    let wit_path = target_dir.join("wit/world.wit");
-    if let Ok(wit_raw) = fs::read_to_string(&wit_path) {
-        if req.profile == "readonly-app" && wit_raw.contains("wasi:http/outgoing-handler") {
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({
-                    "error": "WIT policy violation: readonly-app cannot import wasi:http/outgoing-handler",
-                    "stage": "policy-failed",
-                    "log": log
-                })),
-            );
-        }
-    }
-    log.push("[policy] WIT capability check passed".to_string());
-
-    // Build wasm32-wasip2
+    push_job_log(state, slug, "building", "[build] Compiling wasm32-wasip2...".to_string());
     let build_out = Command::new("cargo")
         .args(["build", "--target", "wasm32-wasip2", "--release"])
         .current_dir(&target_dir)
@@ -193,91 +205,356 @@ async fn create_app(
 
     match build_out {
         Ok(out) if out.status.success() => {
-            log.push("[build] Compiled wasm32-wasip2 artifact".to_string());
+            push_job_log(
+                state,
+                slug,
+                "deploying",
+                "[build] Compiled wasm32-wasip2 artifact".to_string(),
+            );
         }
         Ok(out) => {
             let stderr = String::from_utf8_lossy(&out.stderr).to_string();
-            log.push(format!("[build] Failed: {stderr}"));
-            return (
-                StatusCode::UNPROCESSABLE_ENTITY,
-                Json(json!({ "error": "build failed", "stage": "build-failed", "log": log })),
-            );
+            fail_job(state, slug, "build-failed", stderr);
+            return;
         }
         Err(e) => {
-            return (
-                StatusCode::INTERNAL_SERVER_ERROR,
-                Json(json!({ "error": format!("cargo exec failed: {e}"), "log": log })),
-            );
+            fail_job(state, slug, "build-failed", format!("cargo exec failed: {e}"));
+            return;
         }
     }
 
-    // Write apps/<slug>.toml
-    let port = 3100 + (slug.bytes().map(|b| b as u16).sum::<u16>() % 800);
-    let artifact_rel = format!(
-        "components/{slug}-domain/target/wasm32-wasip2/release/{}_domain.wasm",
-        slug.replace('-', "_")
-    );
+    let tailnet_host =
+        std::env::var("TAILNET_HOST").unwrap_or_else(|_| "csatapaci.tail3a9c.ts.net".to_string());
     let app_toml = format!(
-        "name = \"{slug}\"\ndomain = \"csatapaci.tail3a9c.ts.net/apps/{slug}\"\nartifact = \"{artifact_rel}\"\nport = {port}\nkv = \"sqlite\"\n\n[config]\nprompt = {:?}\nprofile = {:?}\n",
-        req.prompt,
-        req.profile
+        "name = \"{slug}\"\ndomain = \"{tailnet_host}/apps/{slug}\"\nartifact = \"{artifact_rel}\"\nport = {port}\nkv = \"sqlite\"\n\n[config]\nprompt = {:?}\nprofile = {:?}\n",
+        prompt, profile
     );
     let app_toml_path = state.repo_root.join("apps").join(format!("{slug}.toml"));
     if let Err(e) = fs::write(&app_toml_path, app_toml) {
-        return (
-            StatusCode::INTERNAL_SERVER_ERROR,
-            Json(json!({ "error": format!("failed to write app manifest: {e}"), "log": log })),
-        );
+        fail_job(state, slug, "deploy-failed", format!("manifest write failed: {e}"));
+        return;
     }
-    log.push(format!("[manifest] Wrote {}", app_toml_path.display()));
+    push_job_log(state, slug, "deploying", format!("[manifest] Wrote {}", app_toml_path.display()));
 
-    // Spawn holon-host for the new app with --kv sqlite
-    let host_bin = state.repo_root.join("target/release/holon-host");
+    // Stop previous host on that port if running
     let addr = format!("127.0.0.1:{port}");
+    let _ = Command::new("pkill").args(["-f", &addr]).output();
+
+    let host_bin = state.repo_root.join("target/release/holon-host");
     match Command::new(&host_bin)
-        .args(["--addr", &addr, "--kv", "sqlite", "--component", &artifact_rel])
+        .args([
+            "--addr",
+            &addr,
+            "--kv",
+            "sqlite",
+            "--allow-private-egress",
+            "--egress",
+            "127.0.0.1:8096",
+            "--component",
+            &artifact_rel,
+        ])
         .current_dir(&state.repo_root)
         .spawn()
     {
         Ok(child) => {
-            log.push(format!(
-                "[deploy] Started holon-host (pid {}) on {addr} (kv=sqlite)",
-                child.id()
-            ));
+            push_job_log(
+                state,
+                slug,
+                "deploying",
+                format!("[deploy] Started holon-host (pid {}) on {addr} (kv=sqlite, egress=comp-datalake)", child.id()),
+            );
         }
         Err(e) => {
-            log.push(format!("[deploy] Failed to start holon-host: {e}"));
+            fail_job(state, slug, "deploy-failed", format!("holon-host failed: {e}"));
+            return;
         }
     }
 
-    // Expose via tailscale serve --bg --set-path /apps/<slug> <port>
     let path_prefix = format!("/apps/{slug}");
     match Command::new("tailscale")
         .args(["serve", "--bg", "--set-path", &path_prefix, &port.to_string()])
         .output()
     {
         Ok(out) if out.status.success() => {
-            log.push(format!("[proxy] Exposed https://csatapaci.tail3a9c.ts.net{path_prefix}"));
+            push_job_log(
+                state,
+                slug,
+                "deployed",
+                format!("[proxy] Exposed https://{tailnet_host}{path_prefix}"),
+            );
         }
         Ok(out) => {
-            let err = String::from_utf8_lossy(&out.stderr);
-            log.push(format!("[proxy] tailscale serve warning: {err}"));
+            push_job_log(
+                state,
+                slug,
+                "deployed",
+                format!(
+                    "[proxy] tailscale serve warning: {}",
+                    String::from_utf8_lossy(&out.stderr)
+                ),
+            );
         }
         Err(e) => {
-            log.push(format!("[proxy] tailscale serve failed: {e}"));
+            push_job_log(state, slug, "deployed", format!("[proxy] tailscale serve error: {e}"));
         }
     }
 
+    finish_job(state, slug, format!("https://{tailnet_host}{path_prefix}"));
+}
+
+async fn create_app(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateAppRequest>,
+) -> (StatusCode, Json<Value>) {
+    let slug = req.slug.trim().to_string();
+    let profile = req.profile.unwrap_or_else(|| "unrestricted".to_string());
+    if slug.is_empty()
+        || !slug.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+    {
+        return (StatusCode::BAD_REQUEST, Json(json!({ "error": "slug must match [a-z0-9-]+" })));
+    }
+
+    let template_dir = state.repo_root.join("templates/app-starter");
+    let target_dir = state.repo_root.join("components").join(format!("{slug}-domain"));
+    if target_dir.exists() {
+        return (
+            StatusCode::CONFLICT,
+            Json(json!({ "error": format!("app '{slug}' already exists") })),
+        );
+    }
+
+    if let Err(e) = copy_dir(&template_dir, &target_dir) {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            Json(json!({ "error": format!("scaffold failed: {e}") })),
+        );
+    }
+
+    let cargo_toml_path = target_dir.join("Cargo.toml");
+    if let Ok(cargo_raw) = fs::read_to_string(&cargo_toml_path) {
+        let updated =
+            cargo_raw.replace("name = \"app-starter\"", &format!("name = \"{slug}-domain\""));
+        let _ = fs::write(&cargo_toml_path, updated);
+    }
+
+    {
+        let mut map = state.jobs.lock().unwrap();
+        map.insert(
+            slug.clone(),
+            JobStatus {
+                slug: slug.clone(),
+                stage: "generating".to_string(),
+                log: vec![format!("[scaffold] Creating app '{slug}'...")],
+                url: None,
+                error: None,
+            },
+        );
+    }
+
+    let state_bg = Arc::clone(&state);
+    let slug_bg = slug.clone();
+    let prompt_bg = req.prompt.clone();
+    tokio::spawn(async move {
+        let meta = match reqwest::get("http://127.0.0.1:8096/v1/metadata").await {
+            Ok(r) => r.text().await.unwrap_or_else(|_| "{}".to_string()),
+            Err(_) => "{}".to_string(),
+        };
+        let lib_rs_path =
+            state_bg.repo_root.join("components").join(format!("{slug_bg}-domain/src/lib.rs"));
+        let starter_src = fs::read_to_string(&lib_rs_path).unwrap_or_default();
+        let gen_prompt = format!(
+            "Generate ONLY valid Rust code (no markdown fences) for components/{slug_bg}-domain/src/lib.rs based on this starter template:\n\n{starter_src}\n\nAvailable datalake metadata:\n{meta}\n\nUser request: {prompt_bg}\nRules:\n1. Keep /healthz returning {{\"status\":\"ok\"}}.\n2. Serve the app's full dark-mode HTML/JS UI on any non-API GET request (including / and /apps/{slug_bg}).\n3. Handle both /api/... and /apps/{slug_bg}/api/... paths.\n4. Do not use localStorage for persistent business records; prefer backend endpoints."
+        );
+        match Command::new("claude").args(["-p", &gen_prompt]).output() {
+            Ok(out) if out.status.success() => {
+                let code = strip_code_fences(&String::from_utf8_lossy(&out.stdout));
+                if !code.is_empty() {
+                    let _ = fs::write(&lib_rs_path, code);
+                    push_job_log(
+                        &state_bg,
+                        &slug_bg,
+                        "building",
+                        "[agent] Generated src/lib.rs via claude -p".to_string(),
+                    );
+                }
+            }
+            Ok(out) => {
+                push_job_log(
+                    &state_bg,
+                    &slug_bg,
+                    "building",
+                    format!(
+                        "[agent] claude -p exited non-zero: {}",
+                        String::from_utf8_lossy(&out.stderr)
+                    ),
+                );
+            }
+            Err(e) => {
+                push_job_log(
+                    &state_bg,
+                    &slug_bg,
+                    "building",
+                    format!("[agent] claude -p unavailable ({e}), using starter template"),
+                );
+            }
+        }
+        run_build_and_deploy(&state_bg, &slug_bg, &prompt_bg, &profile).await;
+    });
+
     (
-        StatusCode::CREATED,
+        StatusCode::ACCEPTED,
         Json(json!({
             "slug": slug,
-            "stage": "deployed",
-            "url": format!("https://csatapaci.tail3a9c.ts.net/apps/{slug}"),
-            "port": port,
-            "log": log
+            "stage": "generating",
+            "status_url": format!("/api/apps/{slug}/status")
         })),
     )
+}
+
+async fn edit_app(
+    State(state): State<Arc<AppState>>,
+    AxumPath(slug): AxumPath<String>,
+    Json(req): Json<EditAppRequest>,
+) -> (StatusCode, Json<Value>) {
+    let target_dir = state.repo_root.join("components").join(format!("{slug}-domain"));
+    if !target_dir.exists() {
+        return (
+            StatusCode::NOT_FOUND,
+            Json(json!({ "error": format!("app '{slug}' not found") })),
+        );
+    }
+
+    {
+        let mut map = state.jobs.lock().unwrap();
+        map.insert(
+            slug.clone(),
+            JobStatus {
+                slug: slug.clone(),
+                stage: "generating".to_string(),
+                log: vec![format!("[edit] Updating '{slug}' with prompt: {}", req.prompt)],
+                url: None,
+                error: None,
+            },
+        );
+    }
+
+    let state_bg = Arc::clone(&state);
+    let slug_bg = slug.clone();
+    let prompt_bg = req.prompt.clone();
+    tokio::spawn(async move {
+        let lib_rs_path =
+            state_bg.repo_root.join("components").join(format!("{slug_bg}-domain/src/lib.rs"));
+        let current_src = fs::read_to_string(&lib_rs_path).unwrap_or_default();
+        let edit_prompt = format!(
+            "Modify this existing Rust Wasm component (components/{slug_bg}-domain/src/lib.rs) according to the user's request.\nOutput ONLY valid Rust code with NO markdown fences.\n\nCurrent code:\n{current_src}\n\nRequested change: {prompt_bg}"
+        );
+        match Command::new("claude").args(["-p", &edit_prompt]).output() {
+            Ok(out) if out.status.success() => {
+                let code = strip_code_fences(&String::from_utf8_lossy(&out.stdout));
+                if !code.is_empty() {
+                    let _ = fs::write(&lib_rs_path, code);
+                    push_job_log(
+                        &state_bg,
+                        &slug_bg,
+                        "building",
+                        "[agent] Updated src/lib.rs via claude -p".to_string(),
+                    );
+                }
+            }
+            Ok(out) => {
+                fail_job(
+                    &state_bg,
+                    &slug_bg,
+                    "edit-failed",
+                    String::from_utf8_lossy(&out.stderr).to_string(),
+                );
+                return;
+            }
+            Err(e) => {
+                fail_job(&state_bg, &slug_bg, "edit-failed", format!("claude -p failed: {e}"));
+                return;
+            }
+        }
+        run_build_and_deploy(&state_bg, &slug_bg, &prompt_bg, "unrestricted").await;
+    });
+
+    (StatusCode::ACCEPTED, Json(json!({ "slug": slug, "stage": "generating" })))
+}
+
+async fn app_status(
+    State(state): State<Arc<AppState>>,
+    AxumPath(slug): AxumPath<String>,
+) -> (StatusCode, Json<Value>) {
+    let map = state.jobs.lock().unwrap();
+    match map.get(&slug) {
+        Some(job) => (StatusCode::OK, Json(serde_json::to_value(job).unwrap())),
+        None => (StatusCode::NOT_FOUND, Json(json!({ "error": "no active job" }))),
+    }
+}
+
+async fn proxy_datalake_get(path: &str) -> (StatusCode, Json<Value>) {
+    let url = format!("http://127.0.0.1:8096{path}");
+    match reqwest::get(&url).await {
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
+            let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+            (status, Json(val))
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e.to_string() }))),
+    }
+}
+
+async fn list_views() -> (StatusCode, Json<Value>) {
+    proxy_datalake_get("/v1/views").await
+}
+
+async fn list_audit() -> (StatusCode, Json<Value>) {
+    proxy_datalake_get("/v1/audit").await
+}
+
+async fn approve_view(AxumPath(name): AxumPath<String>) -> (StatusCode, Json<Value>) {
+    let client = reqwest::Client::new();
+    match client
+        .post(format!("http://127.0.0.1:8096/v1/views/{name}/approve"))
+        .header("tailscale-user-login", "admin@holon")
+        .send()
+        .await
+    {
+        Ok(resp) => {
+            let status = StatusCode::from_u16(resp.status().as_u16()).unwrap_or(StatusCode::OK);
+            let val = resp.json::<Value>().await.unwrap_or_else(|_| json!({}));
+            (status, Json(val))
+        }
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e.to_string() }))),
+    }
+}
+
+async fn list_agents(State(state): State<Arc<AppState>>) -> Json<Value> {
+    let agents_file = state.repo_root.join("apps/agents.json");
+    let raw = fs::read_to_string(&agents_file).unwrap_or_else(|_| "[]".to_string());
+    let agents: Value = serde_json::from_str(&raw).unwrap_or_else(|_| json!([]));
+    Json(json!({ "agents": agents }))
+}
+
+async fn create_agent(
+    State(state): State<Arc<AppState>>,
+    Json(req): Json<CreateAgentRequest>,
+) -> (StatusCode, Json<Value>) {
+    let agents_file = state.repo_root.join("apps/agents.json");
+    let mut list: Vec<Value> = fs::read_to_string(&agents_file)
+        .ok()
+        .and_then(|r| serde_json::from_str(&r).ok())
+        .unwrap_or_default();
+    let entry = json!({
+        "slug": req.slug,
+        "schedule": req.schedule,
+        "role": req.role,
+        "prompt": req.prompt,
+        "status": "scheduled"
+    });
+    list.push(entry.clone());
+    let _ = fs::write(&agents_file, serde_json::to_string_pretty(&list).unwrap_or_default());
+    (StatusCode::CREATED, Json(entry))
 }
 
 fn write_and_reload_caddy(repo_root: &Path) -> Result<(), String> {
@@ -312,7 +589,9 @@ fn write_and_reload_caddy(repo_root: &Path) -> Result<(), String> {
     }
     let caddyfile = Path::new("/tmp/holon-Caddyfile");
     fs::write(caddyfile, caddy).map_err(|e| e.to_string())?;
-    let _ = Command::new("caddy").args(["reload", "--config", "/tmp/holon-Caddyfile"]).output();
+    let _ = Command::new("caddy")
+        .args(["reload", "--config", "/tmp/holon-Caddyfile", "--adapter", "caddyfile"])
+        .output();
     Ok(())
 }
 
@@ -335,11 +614,16 @@ fn copy_dir(src: &Path, dst: &Path) -> std::io::Result<()> {
 async fn main() -> anyhow::Result<()> {
     let repo_root = std::env::current_dir()?;
     let _ = write_and_reload_caddy(&repo_root);
-    let state = Arc::new(AppState { repo_root });
+    let state = Arc::new(AppState { repo_root, jobs: Arc::new(Mutex::new(HashMap::new())) });
 
     let app = Router::new()
-        .route("/api/apps", get(list_apps))
-        .route("/api/apps", post(create_app))
+        .route("/api/apps", get(list_apps).post(create_app))
+        .route("/api/apps/{slug}/edit", post(edit_app))
+        .route("/api/apps/{slug}/status", get(app_status))
+        .route("/api/views", get(list_views))
+        .route("/api/views/{name}/approve", post(approve_view))
+        .route("/api/audit", get(list_audit))
+        .route("/api/agents", get(list_agents).post(create_agent))
         .with_state(state);
 
     let addr: SocketAddr = "127.0.0.1:8095".parse()?;

@@ -40,6 +40,7 @@ path = "src/bin/comp_datalake.rs"
 
 [dependencies]
 tokio.workspace = true
+futures.workspace = true
 # The fabric, as traits. The reconciler holds `Arc<dyn ...>` and never names a
 # broker; `--nats-url` selects the one implementation that ships.
 holon-lattice.workspace = true
