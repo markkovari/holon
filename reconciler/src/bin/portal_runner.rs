@@ -11,8 +11,9 @@ use std::{
     collections::HashMap,
     fs,
     net::SocketAddr,
+    os::unix::process::CommandExt,
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     sync::{Arc, Mutex},
 };
 use tokio::net::TcpListener;
@@ -254,6 +255,7 @@ async fn verify_staging_health(
     if let Some(ref dir) = spec.static_dir {
         cmd.args(["--static-dir", dir]);
     }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
     let mut child = cmd
         .current_dir(repo_root)
         .spawn()
@@ -552,6 +554,7 @@ async fn run_build_and_deploy(
     if let Some(ref dir) = spec.static_dir {
         cmd.args(["--static-dir", dir]);
     }
+    cmd.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::null()).process_group(0);
     match cmd.current_dir(&state.repo_root).spawn() {
         Ok(child) => {
             let client = reqwest::Client::new();
