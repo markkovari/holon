@@ -1,6 +1,6 @@
 # Home Hub — Capability-Secured Home Assistant Alternative
 
-A **WIT-first, NATS-capable** smart home hub built on two transports sharing one canonical schema ([`wit/home-plugin.wit`](../../wit/home-plugin.wit)):
+A **WIT-first, NATS-capable** smart home hub built on two transports sharing one canonical schema ([`components/home-hub-core/wit/home-plugin.wit`](../../components/home-hub-core/wit/home-plugin.wit)):
 
 1. **In-process Wasm plugins (`home:plugin/home-plugin@0.1.0`)**:
    - Sandboxed via capability-based WIT imports (`host::register-entities`, `host::report-states`, `host::get-config`).
