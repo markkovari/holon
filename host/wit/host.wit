@@ -27,4 +27,8 @@ world host-imports {
     import comp:store/cas@0.1.0;
     // The core interface for spawning and messaging stateful actors.
     import actor:entity/actor@0.1.0;
+    // Backend-agnostic data lake & cross-app query contracts (host-scoped per app + caller).
+    import holon:datalake/app-db@0.1.0;
+    import holon:datalake/admin@0.1.0;
+    import analytics:query/reader@0.2.0;
 }

@@ -1,0 +1,16 @@
+import {
+  "holon/team-kudos/gen/interface/wasi/http/incoming-handler" @incoming-handler,
+}
+
+warnings = "-44"
+
+pkgtype(kind: "foreign_library")
+
+options(
+  link: {
+    "wasm": {
+      "export-memory-name": "memory",
+      "heap-start-address": 16,
+    },
+  },
+)

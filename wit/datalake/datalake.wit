@@ -1,0 +1,179 @@
+// holon:datalake — backend-agnostic data layer & migration contract.
+//
+// Components import `app-db` without any HTTP/egress permission. `holon-host`
+// injects the instance's `--app-slug` and request-verified caller identity,
+// so a guest cannot forge another app's schema or spoof a user.
+package holon:datalake@0.1.0;
+
+interface types {
+    enum engine-kind {
+        postgres,
+        clickhouse,
+        duckdb,
+        sqlite,
+    }
+
+    record engine-info {
+        engine: engine-kind,
+        supports-transactions: bool,
+        supports-ddl-rollback: bool,
+    }
+
+    /// Canonical SQL scalar/JSON values across Rust, MoonBit, Go, JS, and Python.
+    /// `TIMESTAMPTZ`, `DATE`, `UUID`, and `NUMERIC` map to canonical `text`.
+    variant sql-value {
+        null,
+        boolean(bool),
+        int64(s64),
+        float64(f64),
+        text(string),
+        json(string),
+        bytes(list<u8>),
+    }
+
+    record param {
+        name: string,
+        value: sql-value,
+    }
+
+    record statement {
+        sql: string,
+        params: list<param>,
+    }
+
+    record result-set {
+        columns: list<string>,
+        rows: list<list<sql-value>>,
+        rows-affected: u64,
+        truncated: bool,
+    }
+
+    record json-record {
+        id: s64,
+        version: s32,
+        kind: string,
+        owner: string,
+        data-json: string,
+        created-at: string,
+    }
+
+    variant db-error {
+        unauthorized,
+        unknown-view(string),
+        invalid-query(string),
+        constraint-violation(string),
+        result-too-large(string),
+        unsupported(string),
+        timeout,
+        unavailable(string),
+    }
+}
+
+/// Linked into every app instance scoped to its `--app-slug` schema/database.
+interface app-db {
+    use types.{db-error, engine-info, json-record, param, result-set, statement};
+
+    get-engine-info: func() -> result<engine-info, db-error>;
+
+    /// Execute a read-only parameterized SELECT/CTE with `:name` bindings.
+    query: func(sql: string, params: list<param>, max-rows: option<u32>) -> result<result-set, db-error>;
+
+    /// Execute a parameterized write (INSERT/UPDATE/DELETE, optional RETURNING).
+    execute: func(sql: string, params: list<param>) -> result<result-set, db-error>;
+
+    /// Execute multiple statements atomically (PostgreSQL/SQLite; `unsupported` on ClickHouse).
+    execute-batch: func(stmts: list<statement>) -> result<list<result-set>, db-error>;
+
+    /// Dry-run EXPLAIN plan without mutating rows.
+    explain: func(sql: string, params: list<param>) -> result<string, db-error>;
+
+    /// Document helpers backed by `app_<slug>.records`.
+    put-record: func(kind: string, data-json: string) -> result<json-record, db-error>;
+    list-records: func(kind: option<string>, limit: option<u32>, before-id: option<s64>) -> result<list<json-record>, db-error>;
+    delete-record: func(id: s64) -> result<bool, db-error>;
+}
+
+/// Admin-only interface: linked by `holon-host` only with `--datalake-admin`.
+interface admin {
+    use types.{db-error, engine-kind};
+
+    record view-info {
+        name: string,
+        sql-query: string,
+        description: string,
+        proposed-by: string,
+        allowed-roles: list<string>,
+        approved: bool,
+        created-at: string,
+    }
+
+    record migration-spec {
+        version: u32,
+        name: string,
+        sql: string,
+        sha256: string,
+    }
+
+    record migration-result {
+        schema: string,
+        applied-versions: list<u32>,
+        staged: bool,
+    }
+
+    record table-stats {
+        name: string,
+        engine: string,
+        row-count: u64,
+        bytes: u64,
+    }
+
+    record schema-inspection {
+        schema: string,
+        engine: engine-kind,
+        archived: bool,
+        applied-versions: list<u32>,
+        tables: list<table-stats>,
+        dependent-views: list<string>,
+    }
+
+    record snapshot-info {
+        schema: string,
+        path: string,
+        row-count: u64,
+        bytes: u64,
+    }
+
+    record cleanup-options {
+        dry-run: bool,
+        stage-ttl-secs: option<u64>,
+        audit-retention-days: option<u32>,
+        archive-unreferenced: bool,
+    }
+
+    record cleanup-report {
+        dropped-stages: list<string>,
+        pruned-audit-rows: u64,
+        archived-schemas: list<string>,
+        analyzed-schemas: list<string>,
+    }
+
+    record audit-entry {
+        id: s64,
+        actor: string,
+        action: string,
+        target: string,
+        status: string,
+        created-at: string,
+    }
+
+    metadata-json: func() -> result<string, db-error>;
+    list-views: func() -> result<list<view-info>, db-error>;
+    propose-view: func(name: string, sql: string, description: string, allowed-roles: list<string>) -> result<view-info, db-error>;
+    approve-view: func(name: string) -> result<view-info, db-error>;
+    list-audit: func(limit: option<u32>) -> result<list<audit-entry>, db-error>;
+    migrate-app: func(slug: string, migrations: list<migration-spec>, dry-run: bool, allow-destructive: bool) -> result<migration-result, db-error>;
+    inspect-schema: func(slug: string) -> result<schema-inspection, db-error>;
+    archive-app: func(slug: string) -> result<snapshot-info, db-error>;
+    purge-app: func(slug: string, confirm-slug: string) -> result<snapshot-info, db-error>;
+    cleanup: func(opts: cleanup-options) -> result<cleanup-report, db-error>;
+}

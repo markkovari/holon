@@ -1,6 +1,8 @@
 name = "portal"
-domain = "portal.example.com"
-artifact = "components/target/dev_portal.composed.wasm"
-port = 3009
+domain = "csatapaci.tail3a9c.ts.net"
+artifact = "components/target/portal_domain.composed.wasm"
+port = 3095
 
-kv = "sqlite"
+[config]
+portal-runner-url = "http://127.0.0.1:8095"
+auth-optional = "on"

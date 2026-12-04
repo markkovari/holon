@@ -26,6 +26,8 @@ pub const HOST_IFACES: &[&str] = &[
     "wasi:config/store",
     "comp:secrets/reader",
     "comp:store/cas",
+    "holon:datalake/app-db",
+    "analytics:query/reader",
 ];
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -346,6 +348,7 @@ async fn start(
                     pre: e.pre.clone(),
                     remotes: e.remotes.clone(),
                     count: cmd.count.max(1),
+                    datalake: e.datalake.clone(),
                 })
             },
         )
@@ -452,7 +455,7 @@ async fn start(
         crate::sync::writing(&agent.compiled).insert(scope.digest.clone(), component.clone());
     }
 
-    let mut linker = crate::build_linker(&agent.engine)?;
+    let mut linker = crate::build_linker(&agent.engine, false)?;
     // Bind remotes before pre-instantiating: an unbound import failing `instantiate_pre` keeps omission fail-closed (ADR-0013).
     if !remotes.is_empty() {
         let n = crate::rpc::link_remote_imports(&agent.engine, &mut linker, &component, &remotes)?;
@@ -470,6 +473,13 @@ async fn start(
                 (agent.kv.clone(), cache_backing.clone(), scope.clone(), remotes.clone());
             let engine = agent.engine.clone();
             let platform = agent.platform_url.clone();
+            let lattice_datalake = crate::datalake::DatalakeConfig {
+                url: std::env::var("HOLON_DATALAKE_URL").ok(),
+                app_slug: Some(sc.app.clone()),
+                engine: "postgres".to_string(),
+                admin: false,
+                dev_caller: None,
+            };
             let n = crate::rpc::serve_exports_over(
                 &agent.engine,
                 &component,
@@ -485,6 +495,8 @@ async fn start(
                         cache.clone(),
                         rem.clone(),
                         platform.clone(),
+                        lattice_datalake.clone(),
+                        crate::datalake::CallerContext::default(),
                     )
                 },
             )
@@ -493,9 +505,23 @@ async fn start(
         }
     }
 
+    let inst_datalake = crate::datalake::DatalakeConfig {
+        url: std::env::var("HOLON_DATALAKE_URL").ok(),
+        app_slug: Some(scope.app.clone()),
+        engine: "postgres".to_string(),
+        admin: false,
+        dev_caller: None,
+    };
     agent.instances.write().unwrap().insert(
         id.clone(),
-        Arc::new(Instance { scope: scope.clone(), cache_backing, pre, remotes, count }),
+        Arc::new(Instance {
+            scope: scope.clone(),
+            cache_backing,
+            pre,
+            remotes,
+            count,
+            datalake: inst_datalake,
+        }),
     );
     if let Some(host) = ingress_host {
         crate::sync::writing(&agent.routes).insert(host.to_ascii_lowercase(), id.clone());

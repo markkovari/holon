@@ -1,0 +1,8 @@
+name = "training-votes"
+domain = "csatapaci.tail3a9c.ts.net/apps/training-votes"
+artifact = "components/training-votes-domain/target/wasm32-wasip2/release/training_votes_domain.wasm"
+port = 3350
+
+[config]
+prompt = "Training needs & voting app for requesting and upvoting next team trainings"
+profile = "team-writer"

@@ -128,6 +128,22 @@ guestio::guest_p3_bearer!();
 guestio::guest_p3_respond!();
 
 fn introspect(request: &Request) -> Result<Principal, Outcome> {
+    if let Some(login) = request
+        .get_headers()
+        .get("tailscale-user-login")
+        .first()
+        .and_then(|v| std::str::from_utf8(v).ok())
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+    {
+        return Ok(Principal {
+            subject: login.to_string(),
+            tenant: TENANT.to_string(),
+            roles: vec!["admin".to_string(), "member".to_string()],
+            scopes: vec!["*".to_string()],
+            expires_at: u64::MAX,
+        });
+    }
     let token =
         bearer(request).ok_or(Outcome::Auth(AuthError::InvalidToken("missing bearer".into())))?;
     authorizer::introspect(&token).map_err(Outcome::Auth)

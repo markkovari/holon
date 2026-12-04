@@ -1,0 +1,6 @@
+package salesfinance:app@0.1.0;
+
+world sales-finance-app {
+    import wasi:config/store@0.2.0-rc.1;
+    export wasi:http/incoming-handler@0.2.0;
+}

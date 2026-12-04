@@ -29,9 +29,18 @@ path = "src/main.rs"
 name = "holon-ingress"
 path = "src/bin/ingress.rs"
 
+[[bin]]
+name = "portal-runner"
+path = "src/bin/portal_runner.rs"
+
+[[bin]]
+name = "comp-datalake"
+path = "src/bin/comp_datalake/main.rs"
+
 
 [dependencies]
 tokio.workspace = true
+futures.workspace = true
 # The fabric, as traits. The reconciler holds `Arc<dyn ...>` and never names a
 # broker; `--nats-url` selects the one implementation that ships.
 holon-lattice.workspace = true
@@ -56,6 +65,11 @@ http-body-util = "0.1"
 bytes.workspace = true
 
 async-trait = "0.1"
+tokio-postgres = "0.7"
+deadpool-postgres = "0.14"
+sha2.workspace = true
+hex.workspace = true
+jiff.workspace = true
 
 # What only the suites use, which is most of what this package once declared: the shared
 # harness and gate library (tests/harness, tests/gatelib), JetStream for juan_live, and the

@@ -1,0 +1,119 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Holon App Portal</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <button id="home-btn" class="secondary-btn hidden">← All Apps</button>
+      <span class="logo">◈</span>
+      <h1 id="shell-title">Holon Self-Service Portal</h1>
+      <button id="edit-toggle-btn" class="secondary-btn hidden">Edit App</button>
+    </div>
+    <div class="nav-pills" id="nav-pills">
+      <button class="nav-pill active" data-tab="apps">Apps</button>
+      <button class="nav-pill" data-tab="create">+ New App</button>
+      <button class="nav-pill" data-tab="views">Data Views</button>
+      <button class="nav-pill" data-tab="agents">Agents</button>
+      <button class="nav-pill" data-tab="audit">Audit Log</button>
+    </div>
+    <div class="user-pill" id="user-pill">Authenticating...</div>
+  </header>
+
+  <div id="edit-bar" class="edit-bar hidden">
+    <input id="edit-prompt" type="text" placeholder="Describe a change to this app (e.g., Add a dark-mode chart or new column)..." />
+    <button id="edit-submit-btn">Apply Change</button>
+    <span id="edit-status" class="pipeline-status"></span>
+  </div>
+  <pre id="edit-log" class="pipeline-log hidden" style="margin:0;border-radius:0;border-left:none;border-right:none;max-height:220px;overflow:auto;"></pre>
+
+  <iframe id="app-frame" class="app-frame hidden" title="Holon App"></iframe>
+
+  <main class="container" id="portal-main">
+    <div id="tab-apps">
+      <section class="panel registry-panel">
+        <div class="panel-header">
+          <h2>Deployed Workloads</h2>
+          <button id="refresh-btn" class="secondary-btn">Refresh</button>
+        </div>
+        <div id="apps-grid" class="apps-grid">
+          <p class="muted">Loading deployed apps...</p>
+        </div>
+      </section>
+    </div>
+
+    <div id="tab-create" class="hidden">
+      <section class="panel create-panel">
+        <div class="panel-header">
+          <h2>Create &amp; Deploy New App</h2>
+          <span class="badge">Agent Loop</span>
+        </div>
+        <form id="create-app-form" class="create-form">
+          <div class="row">
+            <label>
+              App Slug
+              <input type="text" id="app-slug" placeholder="team-pulse" required pattern="[a-z0-9-]+" />
+            </label>
+          </div>
+          <label>
+            Natural-Language Prompt
+            <textarea id="app-prompt" rows="3" placeholder="A Team Pulse dashboard showing upcoming vacations, open tasks, and active Claude sessions" required></textarea>
+          </label>
+          <div class="actions">
+            <button type="submit" id="deploy-btn">Generate &amp; Deploy</button>
+            <span id="pipeline-status" class="pipeline-status"></span>
+          </div>
+        </form>
+        <div id="pipeline-log" class="pipeline-log hidden"></div>
+      </section>
+    </div>
+
+    <div id="tab-views" class="hidden">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Data Lake Views (PostgreSQL)</h2>
+          <button id="refresh-views-btn" class="secondary-btn">Refresh</button>
+        </div>
+        <div id="views-list" class="stack-list"><p class="muted">Loading views...</p></div>
+      </section>
+    </div>
+
+    <div id="tab-agents" class="hidden">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Scheduled Cron Agents</h2>
+          <span class="badge">Restricted Roles</span>
+        </div>
+        <form id="create-agent-form" class="create-form">
+          <div class="row">
+            <label>Agent Slug <input id="agent-slug" placeholder="weekly-digest" required pattern="[a-z0-9-]+" /></label>
+            <label>Cron Schedule <input id="agent-schedule" value="0 9 * * 1" required /></label>
+          </div>
+          <div class="row">
+            <label>Data Role <input id="agent-role" value="agent:digest" required /></label>
+            <label>Prompt <input id="agent-prompt" placeholder="Summarize upcoming vacations and open tasks" required /></label>
+          </div>
+          <div class="actions"><button type="submit">Create Agent</button></div>
+        </form>
+        <div id="agents-list" class="stack-list" style="margin-top:1rem;"></div>
+      </section>
+    </div>
+
+    <div id="tab-audit" class="hidden">
+      <section class="panel">
+        <div class="panel-header">
+          <h2>Data Lake Audit Log</h2>
+          <button id="refresh-audit-btn" class="secondary-btn">Refresh</button>
+        </div>
+        <div id="audit-list" class="stack-list"><p class="muted">Loading audit log...</p></div>
+      </section>
+    </div>
+  </main>
+
+  <script src="/app.js" type="module"></script>
+</body>
+</html>

@@ -1,0 +1,13 @@
+package analytics:query@0.2.0;
+
+interface reader {
+    use holon:datalake/types@0.1.0.{db-error, param, result-set};
+
+    /// Execute a named, approved read-only view.
+    /// Caller identity & roles are injected host-side (`Host`), never passed by the guest.
+    query-view: func(
+        view-name: string,
+        params: list<param>,
+        max-rows: option<u32>,
+    ) -> result<result-set, db-error>;
+}

@@ -1,0 +1,7 @@
+package training:app@0.1.0;
+
+world training-votes-app {
+    import wasi:config/store@0.2.0-rc.1;
+    import holon:datalake/app-db@0.1.0;
+    export wasi:http/incoming-handler@0.2.0;
+}

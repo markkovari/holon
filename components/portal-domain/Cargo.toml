@@ -1,0 +1,18 @@
+[package]
+name = "portal-domain"
+description = "Holon Self-Service App Portal domain component (registry + agent deployment trigger)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[lib]
+crate-type = ["cdylib"]
+
+[dependencies]
+guestio = { path = "../guestio" }
+wit-bindgen = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+
