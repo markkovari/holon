@@ -16,12 +16,14 @@ mod bindings {
 }
 
 use bindings::exports::wasi::http::incoming_handler::Guest;
+use bindings::wasi::http::outgoing_handler;
 use bindings::wasi::http::types::{
-    Fields, IncomingBody, IncomingRequest, Method, OutgoingBody, OutgoingResponse, ResponseOutparam,
+    Fields, IncomingBody, IncomingRequest, Method, OutgoingBody, OutgoingRequest, OutgoingResponse,
+    ResponseOutparam, Scheme,
 };
 use serde::{Deserialize, Serialize};
-use serde_json::json;
-use std::sync::{Mutex, OnceLock};
+use serde_json::{json, Value};
+use std::collections::HashMap;
 
 #[derive(Clone, Serialize, Deserialize)]
 struct TrainingItem {
@@ -30,43 +32,6 @@ struct TrainingItem {
     category: String,
     requested_by: String,
     votes: u64,
-}
-
-static ITEMS: OnceLock<Mutex<Vec<TrainingItem>>> = OnceLock::new();
-
-fn store() -> &'static Mutex<Vec<TrainingItem>> {
-    ITEMS.get_or_init(|| {
-        Mutex::new(vec![
-            TrainingItem {
-                id: 1,
-                topic: "Wasm & WASI Component Model Deep Dive".to_string(),
-                category: "Engineering".to_string(),
-                requested_by: "alice@holon".to_string(),
-                votes: 14,
-            },
-            TrainingItem {
-                id: 2,
-                topic: "PostgreSQL Performance & Indexing".to_string(),
-                category: "Data".to_string(),
-                requested_by: "bob@holon".to_string(),
-                votes: 11,
-            },
-            TrainingItem {
-                id: 3,
-                topic: "Tailscale & Zero-Trust Networking".to_string(),
-                category: "Infra".to_string(),
-                requested_by: "kovarimarkofficial@gmail.com".to_string(),
-                votes: 9,
-            },
-            TrainingItem {
-                id: 4,
-                topic: "Rust Async & Tokio Patterns".to_string(),
-                category: "Engineering".to_string(),
-                requested_by: "alice@holon".to_string(),
-                votes: 7,
-            },
-        ])
-    })
 }
 
 struct Component;
@@ -89,6 +54,7 @@ fn read_body(body: IncomingBody) -> Vec<u8> {
 fn send(outparam: ResponseOutparam, status: u16, content_type: &str, body: &[u8]) {
     let headers = Fields::new();
     let _ = headers.set(&"content-type".to_string(), &[content_type.as_bytes().to_vec()]);
+    let _ = headers.set(&"cache-control".to_string(), &[b"no-store".to_vec()]);
     let resp = OutgoingResponse::new(headers);
     let _ = resp.set_status_code(status);
     let out_body = resp.body().expect("body");
@@ -101,6 +67,118 @@ fn send(outparam: ResponseOutparam, status: u16, content_type: &str, body: &[u8]
         drop(stream);
     }
     let _ = OutgoingBody::finish(out_body, None);
+}
+
+fn datalake_request(method: Method, path: &str, caller: &str, body_bytes: &[u8]) -> (u16, Vec<u8>) {
+    let headers = Fields::new();
+    let _ = headers.set(&"content-type".to_string(), &[b"application/json".to_vec()]);
+    let _ = headers.set(&"tailscale-user-login".to_string(), &[caller.as_bytes().to_vec()]);
+    let req = OutgoingRequest::new(headers);
+    let _ = req.set_method(&method);
+    let _ = req.set_scheme(Some(&Scheme::Http));
+    let _ = req.set_authority(Some("127.0.0.1:8096"));
+    let _ = req.set_path_with_query(Some(path));
+    if !body_bytes.is_empty() {
+        if let Ok(b) = req.body() {
+            if let Ok(s) = b.write() {
+                for chunk in body_bytes.chunks(4096) {
+                    let _ = s.blocking_write_and_flush(chunk);
+                }
+                drop(s);
+            }
+            let _ = OutgoingBody::finish(b, None);
+        }
+    }
+    let Ok(fut) = outgoing_handler::handle(req, None) else { return (502, Vec::new()); };
+    fut.subscribe().block();
+    let Some(Ok(Ok(resp))) = fut.get() else { return (502, Vec::new()); };
+    let status = resp.status();
+    let bytes = resp.consume().map(read_body).unwrap_or_default();
+    (status, bytes)
+}
+
+fn load_items(caller: &str) -> Vec<TrainingItem> {
+    let (status, bytes) = datalake_request(Method::Get, "/v1/app/training-votes/records", caller, &[]);
+    let mut records = if (200..300).contains(&status) {
+        serde_json::from_slice::<Value>(&bytes)
+            .ok()
+            .and_then(|v| v.get("records").and_then(|r| r.as_array()).cloned())
+            .unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+
+    if records.is_empty() {
+        let seeds = [
+            ("Wasm & WASI Component Model Deep Dive", "Engineering", "alice@holon", 14u64),
+            ("PostgreSQL Performance & Indexing", "Data", "bob@holon", 11),
+            ("Tailscale & Zero-Trust Networking", "Infra", "mark@holon.ts.net", 9),
+            ("Rust Async & Tokio Patterns", "Engineering", "alice@holon", 7),
+        ];
+        for (topic, cat, req_by, votes) in seeds {
+            let p = json!({ "kind": "topic", "topic": topic, "category": cat, "requested_by": req_by, "votes": votes });
+            let _ = datalake_request(
+                Method::Post,
+                "/v1/app/training-votes/records",
+                req_by,
+                p.to_string().as_bytes(),
+            );
+        }
+        let (_, b2) = datalake_request(Method::Get, "/v1/app/training-votes/records", caller, &[]);
+        records = serde_json::from_slice::<Value>(&b2)
+            .ok()
+            .and_then(|v| v.get("records").and_then(|r| r.as_array()).cloned())
+            .unwrap_or_default();
+    }
+
+    let mut topics: HashMap<u64, TrainingItem> = HashMap::new();
+    let mut vote_deltas: HashMap<u64, u64> = HashMap::new();
+
+    for rec in records.iter().rev() {
+        let rec_id = rec.get("id").and_then(|x| x.as_u64()).unwrap_or(0);
+        let data = rec.get("data").unwrap_or(&Value::Null);
+        let kind = data.get("kind").and_then(|x| x.as_str()).unwrap_or("topic");
+        if kind == "vote" {
+            if let Some(tid) = data.get("topic_id").and_then(|x| x.as_u64()) {
+                *vote_deltas.entry(tid).or_insert(0) += 1;
+            }
+        } else {
+            let topic = data.get("topic").and_then(|x| x.as_str()).unwrap_or("").to_string();
+            if topic.is_empty() {
+                continue;
+            }
+            let category = data.get("category").and_then(|x| x.as_str()).unwrap_or("Engineering").to_string();
+            let requested_by = data
+                .get("requested_by")
+                .and_then(|x| x.as_str())
+                .or_else(|| rec.get("owner").and_then(|x| x.as_str()))
+                .unwrap_or("team@holon")
+                .to_string();
+            let base_votes = data.get("votes").and_then(|x| x.as_u64()).unwrap_or(1);
+            topics.insert(
+                rec_id,
+                TrainingItem {
+                    id: rec_id,
+                    topic,
+                    category,
+                    requested_by,
+                    votes: base_votes,
+                },
+            );
+        }
+    }
+
+    let mut out: Vec<TrainingItem> = topics
+        .into_values()
+        .map(|mut item| {
+            if let Some(extra) = vote_deltas.get(&item.id) {
+                item.votes += *extra;
+            }
+            item
+        })
+        .collect();
+    out.sort_by(|a, b| b.votes.cmp(&a.votes).then_with(|| a.id.cmp(&b.id)));
+    out
 }
 
 const INDEX_HTML: &str = r#"<!doctype html>
@@ -126,7 +204,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
 </head>
 <body>
   <h1>Training Needs &amp; Voting</h1>
-  <div class="sub">Request a training topic or upvote what the team should run next</div>
+  <div class="sub">Persisted in PostgreSQL (comp-datalake · app_training_votes.records)</div>
   <form id="add-form">
     <input id="topic" placeholder="What training do you need?" required />
     <select id="category">
@@ -143,7 +221,7 @@ const INDEX_HTML: &str = r#"<!doctype html>
     async function load() {
       const r = await fetch(base + '/api/trainings');
       const d = await r.json();
-      document.getElementById('list').innerHTML = d.items.map(i => `
+      document.getElementById('list').innerHTML = (d.items || []).map(i => `
         <div class="item">
           <div>
             <div><strong>${i.topic}</strong></div>
@@ -199,20 +277,29 @@ impl Guest for Component {
 
         if path == "/api/trainings" || path == "/apps/training-votes/api/trainings" {
             if matches!(method, Method::Get) {
-                let mut items = store().lock().unwrap().clone();
-                items.sort_by(|a, b| b.votes.cmp(&a.votes));
+                let items = load_items(&caller);
                 let bytes = serde_json::to_vec(&json!({ "items": items })).unwrap_or_default();
                 send(response_out, 200, "application/json", &bytes);
                 return;
             }
             if matches!(method, Method::Post) {
-                if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) {
+                if let Ok(v) = serde_json::from_slice::<Value>(&body) {
                     let topic = v.get("topic").and_then(|x| x.as_str()).unwrap_or("").trim().to_string();
                     let category = v.get("category").and_then(|x| x.as_str()).unwrap_or("Engineering").to_string();
                     if !topic.is_empty() {
-                        let mut list = store().lock().unwrap();
-                        let id = list.iter().map(|i| i.id).max().unwrap_or(0) + 1;
-                        list.push(TrainingItem { id, topic, category, requested_by: caller, votes: 1 });
+                        let p = json!({
+                            "kind": "topic",
+                            "topic": topic,
+                            "category": category,
+                            "requested_by": caller,
+                            "votes": 1
+                        });
+                        let _ = datalake_request(
+                            Method::Post,
+                            "/v1/app/training-votes/records",
+                            &caller,
+                            p.to_string().as_bytes(),
+                        );
                     }
                 }
                 send(response_out, 201, "application/json", br#"{"ok":true}"#);
@@ -221,12 +308,15 @@ impl Guest for Component {
         }
 
         if path == "/api/trainings/vote" || path == "/apps/training-votes/api/trainings/vote" {
-            if let Ok(v) = serde_json::from_slice::<serde_json::Value>(&body) {
+            if let Ok(v) = serde_json::from_slice::<Value>(&body) {
                 if let Some(id) = v.get("id").and_then(|x| x.as_u64()) {
-                    let mut list = store().lock().unwrap();
-                    if let Some(item) = list.iter_mut().find(|i| i.id == id) {
-                        item.votes += 1;
-                    }
+                    let p = json!({ "kind": "vote", "topic_id": id });
+                    let _ = datalake_request(
+                        Method::Post,
+                        "/v1/app/training-votes/records",
+                        &caller,
+                        p.to_string().as_bytes(),
+                    );
                 }
             }
             send(response_out, 200, "application/json", br#"{"ok":true}"#);
