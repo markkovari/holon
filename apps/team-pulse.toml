@@ -1,0 +1,8 @@
+name = "team-pulse"
+domain = "csatapaci.tail3a9c.ts.net/apps/team-pulse"
+artifact = "components/team-pulse-domain/target/wasm32-wasip2/release/team_pulse_domain.wasm"
+port = 3321
+
+[config]
+prompt = "A Team Pulse dashboard"
+profile = "readonly-app"

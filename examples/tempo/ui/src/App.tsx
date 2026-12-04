@@ -26,7 +26,6 @@ export default function App() {
   const [me, setMe] = useState<Me | null>(null);
   const [ready, setReady] = useState(false);
   useEffect(() => {
-    if (!hasToken()) return setReady(true);
     api<Me>("/me").then((r) => { if (r.ok) setMe(r.data); else setToken(null); setReady(true); });
   }, []);
   if (!ready) return null;
@@ -99,14 +98,16 @@ function Dashboard({ me, onLogout }: { me: Me; onLogout: () => void }) {
 
   return (
     <div className="min-h-[100dvh]">
-      <header className="sticky top-0 z-10 flex items-center gap-2 border-b bg-card/80 px-4 py-3 backdrop-blur">
-        <Clock className="size-5 text-primary" />
-        <span className="font-semibold">tempo</span>
-        <span className="text-muted-foreground text-sm hidden sm:inline">· worktime</span>
-        <div className="flex-1" />
-        <Badge className="max-w-[45vw] truncate">{me.email} · {me.roles.join(",")}</Badge>
-        <Button variant="ghost" size="icon" onClick={logout} title="Log out"><LogOut className="size-4" /></Button>
-      </header>
+      {window.self === window.top && (
+        <header className="sticky top-0 z-10 flex items-center gap-2 border-b bg-card/80 px-4 py-3 backdrop-blur">
+          <Clock className="size-5 text-primary" />
+          <span className="font-semibold">tempo</span>
+          <span className="text-muted-foreground text-sm hidden sm:inline">· worktime</span>
+          <div className="flex-1" />
+          <Badge className="max-w-[45vw] truncate">{me.email} · {me.roles.join(",")}</Badge>
+          <a href="/" className="rounded-md border border-border px-2.5 py-1 text-xs font-medium hover:bg-accent">← Portal</a>
+        </header>
+      )}
 
       <main className="mx-auto max-w-5xl p-4">
         <Tabs defaultValue="log">
@@ -121,7 +122,7 @@ function Dashboard({ me, onLogout }: { me: Me; onLogout: () => void }) {
             <LogTab projects={projects} cats={cats} onChange={refresh} entries={entries} />
           </TabsContent>
           <TabsContent value="calendar">
-            <CalendarTab projects={projects} cats={cats} onChange={refresh} />
+            <CalendarWithWeek projects={projects} cats={cats} onChange={refresh} />
           </TabsContent>
           <TabsContent value="reports">
             <ReportsTab report={report} range={range} setRange={setRange}
@@ -389,18 +390,32 @@ function CalendarTab({ projects, cats, onChange }:
                 <div className="pointer-events-none absolute inset-x-1 z-10 rounded-md border-2 border-dashed border-primary bg-primary/20 px-2 py-0.5 text-xs font-medium text-primary"
                   style={{ top: ghost.top, height: ghost.h }}>{ghost.label}</div>
               )}
-              {scheduled.map((e) => {
-                const top = Math.max(0, ((e.start! / 60) - START_HR) * ROW);
-                const h = Math.max(22, (e.minutes / 60) * ROW - 2);
-                return (
-                  <button key={e.id} onClick={(ev) => { ev.stopPropagation(); openEdit(e); }}
-                    className="absolute inset-x-1 overflow-hidden rounded-md px-2 py-1 text-left text-xs font-medium text-white shadow"
-                    style={{ top, height: h, background: projColor(e.project) }}>
-                    <div className="truncate">{e.project_name} · {e.category_name}</div>
-                    <div className="opacity-80">{hhmm(e.start!)} · {hrs(e.minutes)}</div>
-                  </button>
-                );
-              })}
+              {(() => {
+                const sorted = [...scheduled].sort((a, b) => a.start! - b.start!);
+                const cols: number[] = [];
+                const placed = sorted.map((e) => {
+                  const end = e.start! + e.minutes;
+                  let col = cols.findIndex((cEnd) => cEnd <= e.start!);
+                  if (col === -1) { col = cols.length; cols.push(end); }
+                  else { cols[col] = end; }
+                  return { e, col, end };
+                });
+                return placed.map(({ e, col, end }) => {
+                  const overlapCols = Math.max(1, ...placed.filter((p) => p.e.start! < end && p.end > e.start!).map((p) => p.col + 1));
+                  const top = Math.max(0, ((e.start! / 60) - START_HR) * ROW);
+                  const h = Math.max(22, (e.minutes / 60) * ROW - 2);
+                  const leftPct = (col / overlapCols) * 100;
+                  const widthPct = 100 / overlapCols;
+                  return (
+                    <button key={e.id} onClick={(ev) => { ev.stopPropagation(); openEdit(e); }}
+                      className="absolute flex flex-col items-start justify-start overflow-hidden rounded-md px-2 py-1 text-left text-xs font-medium text-white shadow ring-1 ring-black/20"
+                      style={{ top, height: h, left: `calc(${leftPct}% + 2px)`, width: `calc(${widthPct}% - 4px)`, background: projColor(e.project) }}>
+                      <div className="truncate">{e.project_name} · {e.category_name}</div>
+                      <div className="opacity-80">{hhmm(e.start!)} · {hrs(e.minutes)}</div>
+                    </button>
+                  );
+                });
+              })()}
             </div>
           </div>
         </CardContent>
@@ -466,7 +481,242 @@ function ReportsTab({ report, range, setRange, scopeAll, setScopeAll, canSeeAll,
   );
 }
 
-const tip = { background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12 };
+function CalendarWithWeek({ projects, cats, onChange }: { projects: Project[]; cats: Category[]; onChange: () => void }) {
+  const [mode, setMode] = useState<"week" | "day">("week");
+  return (
+    <div className="space-y-4">
+      <div className="flex items-center justify-end gap-1">
+        <Button variant={mode === "week" ? "default" : "outline"} size="sm" onClick={() => setMode("week")}>Week</Button>
+        <Button variant={mode === "day" ? "default" : "outline"} size="sm" onClick={() => setMode("day")}>Day</Button>
+      </div>
+      {mode === "week" ? <WeekTab projects={projects} cats={cats} onChange={onChange} /> : <CalendarTab projects={projects} cats={cats} onChange={onChange} />}
+    </div>
+  );
+}
+
+function WeekTab({ projects, cats, onChange }: { projects: Project[]; cats: Category[]; onChange: () => void }) {
+  const [anchor, setAnchor] = useState(today());
+  const [entries, setEntries] = useState<Entry[]>([]);
+  const [proj, setProj] = useState(projects[0]?.id || "");
+  const [cat, setCat] = useState(cats[0]?.id || "");
+  const [quickDay, setQuickDay] = useState<string | null>(null);
+  const [quickStart, setQuickStart] = useState(540);
+  const [quickMins, setQuickMins] = useState("60");
+  const [editingId, setEditingId] = useState<string | null>(null);
+  const [drag, setDrag] = useState<{ day: string; start: number; cur: number } | null>(null);
+  const [timer, setTimer] = useState<Timer | null>(null);
+
+  const reloadWeek = () => {
+    api<{ entries: Entry[] }>(`/entries?from=${days[0]}&to=${days[6]}`).then((r) => {
+      if (r.ok) setEntries(r.data.entries);
+    });
+  };
+
+  const days = useMemo(() => {
+    const d = new Date(anchor + "T00:00:00");
+    const day = (d.getDay() + 6) % 7; // Mon = 0
+    d.setDate(d.getDate() - day);
+    return Array.from({ length: 7 }, (_, i) => {
+      const cur = new Date(d);
+      cur.setDate(d.getDate() + i);
+      return cur.toISOString().slice(0, 10);
+    });
+  }, [anchor]);
+
+  useEffect(() => {
+    reloadWeek();
+    api<{ timer: Timer | null }>("/timer").then((r) => { if (r.ok) setTimer(r.data.timer); });
+  }, [days]);
+
+  const startTimer = async () => {
+    const p = proj || projects[0]?.id;
+    const c = cat || cats[0]?.id;
+    if (!p || !c) return;
+    const r = await api<{ timer: Timer }>("/timer/start", "POST", { project: p, category: c, note: "" });
+    if (r.ok) setTimer(r.data.timer);
+  };
+
+  const stopTimer = async () => {
+    const r = await api("/timer/stop", "POST", {});
+    if (r.ok) { setTimer(null); reloadWeek(); onChange(); }
+  };
+
+  const saveQuick = async () => {
+    const p = proj || projects[0]?.id;
+    const c = cat || cats[0]?.id;
+    if (!quickDay || !p || !c) return;
+    const body = { project: p, category: c, day: quickDay, start: quickStart, minutes: Number(quickMins) || 60, note: "" };
+    const r = editingId
+      ? await api(`/entries/${editingId}`, "PATCH", body)
+      : await api("/entries", "POST", body);
+    if (r.ok) { setQuickDay(null); setEditingId(null); reloadWeek(); onChange(); }
+  };
+
+  const deleteQuick = async () => {
+    if (!editingId) return;
+    const r = await api(`/entries/${editingId}`, "DELETE");
+    if (r.ok) { setQuickDay(null); setEditingId(null); reloadWeek(); onChange(); }
+  };
+
+  const shiftWeek = (delta: number) => {
+    const d = new Date(anchor + "T00:00:00");
+    d.setDate(d.getDate() + delta * 7);
+    setAnchor(d.toISOString().slice(0, 10));
+  };
+
+  const totalMins = entries.reduce((s, e) => s + e.minutes, 0);
+  const START_HR = 6;
+  const END_HR = 22;
+  const ROW = 40;
+
+  return (
+    <div className="space-y-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Button variant="outline" size="sm" onClick={() => shiftWeek(-1)}>Prev</Button>
+          <span className="text-sm font-medium">{days[0]} – {days[6]}</span>
+          <Button variant="outline" size="sm" onClick={() => shiftWeek(1)}>Next</Button>
+          <Button variant="ghost" size="sm" onClick={() => setAnchor(today())}>This week</Button>
+        </div>
+        <div className="flex items-center gap-2">
+          {timer ? (
+            <Button size="sm" variant="destructive" onClick={stopTimer}><Square className="mr-1 size-3.5" /> Stop Timer</Button>
+          ) : (
+            <Button size="sm" onClick={startTimer}><Play className="mr-1 size-3.5" /> Start Timer</Button>
+          )}
+          <Badge variant="secondary">Total: {hrs(totalMins)}</Badge>
+        </div>
+      </div>
+      {quickDay && (
+        <Card>
+          <CardContent className="flex flex-wrap items-center gap-2 p-3 text-xs">
+            <span className="font-medium">Add {quickDay} · {Math.floor(quickStart / 60)}:{String(quickStart % 60).padStart(2, "0")}:</span>
+            <Select value={proj || projects[0]?.id || ""} onValueChange={setProj}>
+              <SelectTrigger className="h-8 w-40"><SelectValue placeholder="Project" /></SelectTrigger>
+              <SelectContent>{projects.map((p) => <SelectItem key={p.id} value={p.id}>{p.name}</SelectItem>)}</SelectContent>
+            </Select>
+            <Select value={cat || cats[0]?.id || ""} onValueChange={setCat}>
+              <SelectTrigger className="h-8 w-36"><SelectValue placeholder="Category" /></SelectTrigger>
+              <SelectContent>{cats.map((c) => <SelectItem key={c.id} value={c.id}>{c.name}</SelectItem>)}</SelectContent>
+            </Select>
+            <Input className="h-8 w-20" type="number" value={quickMins} onChange={(e) => setQuickMins(e.target.value)} placeholder="mins" />
+            <Button size="sm" onClick={saveQuick}>{editingId ? "Update" : "Save"}</Button>
+            {editingId && <Button size="sm" variant="destructive" onClick={deleteQuick}>Delete</Button>}
+            <Button size="sm" variant="ghost" onClick={() => { setQuickDay(null); setEditingId(null); }}>Cancel</Button>
+          </CardContent>
+        </Card>
+      )}
+      <Card>
+        <CardContent className="overflow-x-auto p-3">
+          <div className="min-w-[700px]">
+            <div className="grid grid-cols-[3rem_repeat(7,minmax(0,1fr))] border-b border-border pb-2 text-center text-xs font-medium">
+              <div />
+              {days.map((day) => {
+                const dayMins = entries.filter((e) => e.day === day).reduce((s, e) => s + e.minutes, 0);
+                return (
+                  <div key={day} className={day === today() ? "text-primary" : "text-muted-foreground"}>
+                    <div>{day.slice(5)}</div>
+                    <div className="text-[11px] opacity-80">{hrs(dayMins)}</div>
+                  </div>
+                );
+              })}
+            </div>
+            <div className="grid grid-cols-[3rem_repeat(7,minmax(0,1fr))]">
+              <div className="relative" style={{ height: (END_HR - START_HR) * ROW }}>
+                {Array.from({ length: END_HR - START_HR }, (_, i) => (
+                  <div key={i} style={{ height: ROW }} className="pr-2 text-right text-[11px] text-muted-foreground">{START_HR + i}:00</div>
+                ))}
+              </div>
+              {days.map((day) => {
+                const dayScheduled = entries.filter((e) => e.day === day && e.start != null);
+                const sorted = [...dayScheduled].sort((a, b) => a.start! - b.start!);
+                const cols: number[] = [];
+                const placed = sorted.map((e) => {
+                  const end = e.start! + e.minutes;
+                  let col = cols.findIndex((cEnd) => cEnd <= e.start!);
+                  if (col === -1) { col = cols.length; cols.push(end); }
+                  else { cols[col] = end; }
+                  return { e, col, end };
+                });
+                const snap = (y: number, rect: DOMRect) => {
+                  const raw = START_HR * 60 + ((y - rect.top) / ROW) * 60;
+                  return Math.max(START_HR * 60, Math.min(END_HR * 60, Math.round(raw / 15) * 15));
+                };
+                const ghost = drag && drag.day === day ? {
+                  top: (Math.min(drag.start, drag.cur) / 60 - START_HR) * ROW,
+                  h: Math.max(12, (Math.abs(drag.cur - drag.start) / 60) * ROW),
+                } : quickDay === day ? {
+                  top: (quickStart / 60 - START_HR) * ROW,
+                  h: Math.max(12, ((Number(quickMins) || 60) / 60) * ROW),
+                } : null;
+                return (
+                  <div key={day} className="relative select-none border-l border-border/60" style={{ height: (END_HR - START_HR) * ROW }}
+                    onPointerDown={(ev) => {
+                      const rect = ev.currentTarget.getBoundingClientRect();
+                      const m = snap(ev.clientY, rect);
+                      ev.currentTarget.setPointerCapture(ev.pointerId);
+                      setDrag({ day, start: m, cur: m + 30 });
+                    }}
+                    onPointerMove={(ev) => {
+                      if (!drag || drag.day !== day) return;
+                      const rect = ev.currentTarget.getBoundingClientRect();
+                      setDrag({ ...drag, cur: snap(ev.clientY, rect) });
+                    }}
+                    onPointerUp={() => {
+                      if (!drag || drag.day !== day) return;
+                      const s = Math.min(drag.start, drag.cur);
+                      const mins = Math.max(15, Math.abs(drag.cur - drag.start));
+                      setQuickDay(day);
+                      setQuickStart(s);
+                      setQuickMins(String(mins));
+                      setDrag(null);
+                    }}>
+                    {Array.from({ length: END_HR - START_HR }, (_, i) => (
+                      <div key={i} style={{ top: i * ROW, height: ROW }} className="absolute inset-x-0 border-t border-border/40" />
+                    ))}
+                    {ghost && (
+                      <div className="pointer-events-none absolute inset-x-0.5 z-10 rounded border-2 border-dashed border-primary bg-primary/20"
+                        style={{ top: ghost.top, height: ghost.h }} />
+                    )}
+                    {placed.map(({ e, col, end }) => {
+                      const overlapCols = Math.max(1, ...placed.filter((p) => p.e.start! < end && p.end > e.start!).map((p) => p.col + 1));
+                      const top = Math.max(0, ((e.start! / 60) - START_HR) * ROW);
+                      const h = Math.max(20, (e.minutes / 60) * ROW - 2);
+                      const leftPct = (col / overlapCols) * 100;
+                      const widthPct = 100 / overlapCols;
+                      return (
+                        <button key={e.id}
+                          onPointerDown={(ev) => ev.stopPropagation()}
+                          onClick={(ev) => {
+                            ev.stopPropagation();
+                            setEditingId(e.id);
+                            setQuickDay(e.day);
+                            setQuickStart(e.start ?? 540);
+                            setQuickMins(String(e.minutes));
+                            setProj(e.project);
+                            setCat(e.category);
+                          }}
+                          className="absolute flex flex-col items-start justify-start overflow-hidden rounded px-1.5 py-0.5 text-left text-[11px] font-medium text-white shadow ring-1 ring-black/20"
+                          style={{ top, height: h, left: `calc(${leftPct}% + 1px)`, width: `calc(${widthPct}% - 2px)`, background: COLORS[Math.abs(e.project.split("").reduce((a, c) => a + c.charCodeAt(0), 0)) % COLORS.length] }}>
+                          <div className="truncate">{e.project_name}</div>
+                          <div className="truncate opacity-80">{hrs(e.minutes)}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+const tip = { background: "hsl(var(--card))", border: "1px solid hsl(var(--border))", borderRadius: 8, fontSize: 12, color: "hsl(var(--foreground))" };
+const tipItem = { color: "hsl(var(--foreground))" };
+const tipLabel = { color: "hsl(var(--muted-foreground))" };
 
 function ChartCard({ title, data, vertical }: { title: string; data: { label: string; minutes: number }[]; vertical?: boolean }) {
   return (
@@ -481,14 +731,14 @@ function ChartCard({ title, data, vertical }: { title: string; data: { label: st
                   <CartesianGrid strokeDasharray="3 3" stroke="hsl(var(--border))" vertical={false} />
                   <XAxis dataKey="label" tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} interval="preserveStartEnd" />
                   <YAxis tickFormatter={(v) => (v / 60).toFixed(0)} tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} />
-                  <Tooltip formatter={(v: number) => hrs(v)} contentStyle={tip} cursor={{ fill: "hsl(var(--muted))" }} />
+                  <Tooltip formatter={(v: number) => hrs(v)} contentStyle={tip} itemStyle={tipItem} labelStyle={tipLabel} cursor={{ fill: "hsl(var(--muted))" }} />
                   <Bar dataKey="minutes" fill="#6366f1" radius={[4, 4, 0, 0]} />
                 </BarChart>
               ) : (
-                <BarChart data={data} layout="vertical" margin={{ top: 0, right: 12, bottom: 0, left: 8 }}>
-                  <XAxis type="number" hide />
+                <BarChart data={data} layout="vertical" margin={{ top: 4, right: 12, bottom: 0, left: 8 }}>
+                  <XAxis type="number" orientation="top" tickFormatter={(v) => hrs(v)} tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} />
                   <YAxis type="category" dataKey="label" width={90} tick={{ fontSize: 11, fill: "hsl(var(--muted-foreground))" }} />
-                  <Tooltip formatter={(v: number) => hrs(v)} contentStyle={tip} cursor={{ fill: "hsl(var(--muted))" }} />
+                  <Tooltip formatter={(v: number) => hrs(v)} contentStyle={tip} itemStyle={tipItem} labelStyle={tipLabel} cursor={{ fill: "hsl(var(--muted))" }} />
                   <Bar dataKey="minutes" radius={[0, 4, 4, 0]}>
                     {data.map((_, i) => <Cell key={i} fill={COLORS[i % COLORS.length]} />)}
                   </Bar>

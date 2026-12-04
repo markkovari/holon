@@ -29,6 +29,14 @@ path = "src/main.rs"
 name = "holon-ingress"
 path = "src/bin/ingress.rs"
 
+[[bin]]
+name = "portal-runner"
+path = "src/bin/portal_runner.rs"
+
+[[bin]]
+name = "comp-datalake"
+path = "src/bin/comp_datalake.rs"
+
 
 [dependencies]
 tokio.workspace = true

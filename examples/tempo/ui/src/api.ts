@@ -16,7 +16,7 @@ export async function api<T = any>(
 ): Promise<{ ok: boolean; status: number; data: T }> {
   const headers: Record<string, string> = { "content-type": "application/json" };
   if (token) headers.authorization = `Bearer ${token}`;
-  const r = await fetch(`/api${path}`, {
+  const r = await fetch(`${import.meta.env.BASE_URL}api${path}`, {
     method,
     headers,
     body: body ? JSON.stringify(body) : undefined,
@@ -29,7 +29,7 @@ export async function api<T = any>(
 export async function download(path: string, filename: string) {
   const headers: Record<string, string> = {};
   if (token) headers.authorization = `Bearer ${token}`;
-  const r = await fetch(`/api${path}`, { headers });
+  const r = await fetch(`${import.meta.env.BASE_URL}api${path}`, { headers });
   if (!r.ok) return;
   const url = URL.createObjectURL(await r.blob());
   const a = document.createElement("a");

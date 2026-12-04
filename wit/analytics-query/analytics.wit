@@ -1,0 +1,26 @@
+package analytics:query@0.1.0;
+
+interface reader {
+    variant query-error {
+        unauthorized,
+        unknown-view(string),
+        invalid-param(string),
+        backend(string),
+    }
+
+    record user-context {
+        subject: string,
+        roles: list<string>,
+    }
+
+    record row {
+        fields: list<tuple<string, string>>,
+    }
+
+    /// Execute a named, pre-registered read-only view scoped by user-context.
+    query-view: func(
+        view-name: string,
+        params: list<tuple<string, string>>,
+        ctx: user-context,
+    ) -> result<list<row>, query-error>;
+}
