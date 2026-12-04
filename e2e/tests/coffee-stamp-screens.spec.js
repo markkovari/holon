@@ -41,7 +41,7 @@ test.describe.serial('coffee-stamp screens', () => {
   };
   const kioskPage = async (browser) => {
     const page = await (await browser.newContext({ viewport: { width: 1920, height: 1080 } })).newPage();
-    await page.goto(BASE + '/');
+    await page.goto(BASE + '/kiosk');
     return page;
   };
   const phonePage = async (browser, who) => {

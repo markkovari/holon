@@ -13,16 +13,21 @@ import APP_HTML from "../../../components/coffee-stamp-domain/ui/dist/index.html
 import {
   computeLoyaltyRoi,
   createHostImports,
+  enrichTrendsWithSegments,
+  getPublicShopInfo,
   getShopConfig,
   getStaticFile,
   hydrateUserSession,
   initSchema,
   mintSuperadminToken,
   putStaticFile,
+  seedLocalPromoIfEmpty,
   setShopConfig,
   type LoyaltyRoi,
+  type PublicShopInfo,
+  type ShopDiscount,
 } from "./host-shim.js";
-import { renderStaticMenuHtml, type MenuPayload } from "./menu-render.js";
+import { MENU_TEMPLATE_VERSION, renderStaticMenuHtml, type MenuPayload } from "./menu-render.js";
 import {
   shardNameForId,
   shardNameForKey,
@@ -95,10 +100,8 @@ export class CoffeeShopDO extends DurableObject<Env> {
   }
 
   private async rebuildStaticMenu(slug: string): Promise<void> {
-    const [menuRes, cfgRes] = await Promise.all([
-      this.handleWasmRequest(new Request("https://internal/api/menu")),
-      this.handleWasmRequest(new Request("https://internal/api/config")),
-    ]);
+    const menuRes = await this.handleWasmRequest(new Request("https://internal/api/menu"));
+    const cfgRes = await this.handleWasmRequest(new Request("https://internal/api/config"));
     if (!menuRes.ok || !cfgRes.ok) return;
     const menu = (await menuRes.json()) as MenuPayload;
     const cfg = (await cfgRes.json()) as { shopName?: string };
@@ -109,7 +112,14 @@ export class CoffeeShopDO extends DurableObject<Env> {
     const nowIso = new Date().toISOString();
     const etag = Date.now().toString(36);
     const html = renderStaticMenuHtml(slug, shopName, { open, close }, menu, nowIso);
-    const json = JSON.stringify({ slug, shopName, etag, updatedAt: nowIso, ...menu });
+    const json = JSON.stringify({
+      slug,
+      shopName,
+      etag,
+      templateVersion: MENU_TEMPLATE_VERSION,
+      updatedAt: nowIso,
+      ...menu,
+    });
     putStaticFile(this.ctx.storage.sql, "/menu.html", "text/html; charset=utf-8", html, `"${etag}"`);
     putStaticFile(this.ctx.storage.sql, "/menu.json", "application/json; charset=utf-8", json, `"${etag}"`);
   }
@@ -146,9 +156,29 @@ export class CoffeeShopDO extends DurableObject<Env> {
       const days = Number(url.searchParams.get("days") ?? "30") || 30;
       return Response.json(computeLoyaltyRoi(this.ctx.storage.sql, days));
     }
+    if (request.method === "GET" && url.pathname === "/_internal/public-info") {
+      return Response.json(getPublicShopInfo(this.ctx.storage.sql));
+    }
+    if (request.method === "POST" && url.pathname === "/_internal/seed-promo") {
+      const promo = (await request.json().catch(() => null)) as {
+        id?: string;
+        title?: string;
+        percentOff?: number;
+        validDays?: number;
+      } | null;
+      if (promo?.id && promo.title && promo.percentOff) {
+        seedLocalPromoIfEmpty(this.ctx.storage.sql, {
+          id: promo.id,
+          title: promo.title,
+          percentOff: promo.percentOff,
+          validDays: promo.validDays,
+        });
+      }
+      return Response.json({ ok: true });
+    }
     if (request.method === "GET" && url.pathname === "/api/menu/share") {
       let file = getStaticFile(this.ctx.storage.sql, "/menu.html");
-      if (!file) {
+      if (!file || !file.body.includes(`menu-template:${MENU_TEMPLATE_VERSION}`)) {
         await this.rebuildStaticMenu(slug);
         file = getStaticFile(this.ctx.storage.sql, "/menu.html");
       }
@@ -162,7 +192,11 @@ export class CoffeeShopDO extends DurableObject<Env> {
     ) {
       const filePath = url.pathname.replace("/_internal/static", "");
       let file = getStaticFile(this.ctx.storage.sql, filePath);
-      if (!file) {
+      const stale =
+        !file ||
+        (filePath === "/menu.html" && !file.body.includes(`menu-template:${MENU_TEMPLATE_VERSION}`)) ||
+        (filePath === "/menu.json" && !file.body.includes(`"templateVersion":"${MENU_TEMPLATE_VERSION}"`));
+      if (stale) {
         await this.rebuildStaticMenu(slug);
         file = getStaticFile(this.ctx.storage.sql, filePath);
       }
@@ -171,7 +205,7 @@ export class CoffeeShopDO extends DurableObject<Env> {
         headers: {
           "content-type": file.contentType,
           etag: file.etag,
-          "cache-control": "public, max-age=60, s-maxage=3600",
+          "cache-control": "public, max-age=30, must-revalidate",
         },
       });
     }
@@ -180,7 +214,14 @@ export class CoffeeShopDO extends DurableObject<Env> {
     if (res.ok && request.method === "GET" && url.pathname === "/api/analytics/trends") {
       const days = Number(url.searchParams.get("days") ?? "7") || 7;
       const body = (await res.json()) as Record<string, unknown>;
-      return Response.json({ ...body, loyalty: computeLoyaltyRoi(this.ctx.storage.sql, days) });
+      return Response.json(
+        enrichTrendsWithSegments(this.ctx.storage.sql, body, {
+          days,
+          drink: url.searchParams.get("drink") || undefined,
+          items: url.searchParams.get("items") || undefined,
+          who: url.searchParams.get("who") || undefined,
+        }),
+      );
     }
     if (
       res.ok &&
@@ -216,6 +257,10 @@ export class PlatformDO extends DurableObject<Env> {
         active INTEGER NOT NULL,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE IF NOT EXISTS platform_meta (
+        key TEXT PRIMARY KEY,
+        value TEXT NOT NULL
+      );
     `);
     const existing = this.ctx.storage.sql
       .exec(`SELECT slug FROM shops WHERE slug = 'default'`)
@@ -232,6 +277,12 @@ export class PlatformDO extends DurableObject<Env> {
         "utc-offset-minutes":
           typeof env["utc-offset-minutes"] === "string" ? env["utc-offset-minutes"] : "60",
         "demo-data": typeof env["demo-data"] === "string" ? env["demo-data"] : "on",
+        address: "Andrássy út 42",
+        neighborhood: "Terézváros",
+        city: "Budapest",
+        lat: "47.5038",
+        lng: "19.0628",
+        tagline: "Flagship single-origin espresso & oat bar",
       };
       this.ctx.storage.sql.exec(
         `INSERT INTO shops (slug, name, config_json, created_at) VALUES ('default', ?, ?, ?)`,
@@ -240,6 +291,128 @@ export class PlatformDO extends DurableObject<Env> {
         Math.floor(Date.now() / 1000),
       );
     }
+  }
+
+  private async ensureLocationsSeeded(): Promise<void> {
+    const seeded = this.ctx.storage.sql
+      .exec(`SELECT value FROM platform_meta WHERE key = 'demo_locations_v1'`)
+      .toArray();
+    if (seeded.length > 0) return;
+
+    // Backfill location on default shop if it predates location support
+    const defRows = this.ctx.storage.sql
+      .exec(`SELECT config_json FROM shops WHERE slug = 'default'`)
+      .toArray();
+    if (defRows.length > 0) {
+      const cfg = JSON.parse(String(defRows[0].config_json)) as Record<string, string>;
+      if (!cfg.lat || !cfg.lng) {
+        cfg.address = cfg.address || "Andrássy út 42";
+        cfg.neighborhood = cfg.neighborhood || "Terézváros";
+        cfg.city = cfg.city || "Budapest";
+        cfg.lat = "47.5038";
+        cfg.lng = "19.0628";
+        cfg.tagline = cfg.tagline || "Flagship single-origin espresso & oat bar";
+        this.ctx.storage.sql.exec(
+          `UPDATE shops SET config_json = ? WHERE slug = 'default'`,
+          JSON.stringify(cfg),
+        );
+      }
+    }
+
+    const demoPartners = [
+      {
+        slug: "danube-brew",
+        name: "Danube Brew Bar",
+        cfg: {
+          "shop-name": "Danube Brew Bar",
+          "stamps-required": "8",
+          "opening-hour": "7",
+          "closing-hour": "19",
+          "utc-offset-minutes": "60",
+          "demo-data": "on",
+          address: "Bartók Béla út 28",
+          neighborhood: "Újbuda",
+          city: "Budapest",
+          lat: "47.4812",
+          lng: "19.0518",
+          tagline: "Slow cold brew & riverside terrace",
+        },
+        promo: { id: "promo_seed_danube_20", title: "Afternoon Cold Brew 20% off", percentOff: 20 },
+      },
+      {
+        slug: "buda-roasters",
+        name: "Buda Hill Roasters",
+        cfg: {
+          "shop-name": "Buda Hill Roasters",
+          "stamps-required": "6",
+          "opening-hour": "8",
+          "closing-hour": "17",
+          "utc-offset-minutes": "60",
+          "demo-data": "on",
+          address: "Fő utca 54",
+          neighborhood: "Víziváros",
+          city: "Budapest",
+          lat: "47.5064",
+          lng: "19.0389",
+          tagline: "Micro-lot light roasts · 6-stamp card",
+        },
+        promo: { id: "promo_seed_buda_15", title: "Morning Espresso Club 15% off", percentOff: 15 },
+      },
+      {
+        slug: "kazinczy-cup",
+        name: "Kazinczy Cup & Co.",
+        cfg: {
+          "shop-name": "Kazinczy Cup & Co.",
+          "stamps-required": "8",
+          "opening-hour": "8",
+          "closing-hour": "20",
+          "utc-offset-minutes": "60",
+          "demo-data": "on",
+          address: "Kazinczy utca 18",
+          neighborhood: "Erzsébetváros",
+          city: "Budapest",
+          lat: "47.4981",
+          lng: "19.0637",
+          tagline: "Late-evening matcha, flat whites & filter",
+        },
+        promo: { id: "promo_seed_kazinczy_25", title: "Matcha & Specialty 25% off", percentOff: 25 },
+      },
+    ];
+
+    const now = Math.floor(Date.now() / 1000);
+    for (const p of demoPartners) {
+      const exists = this.ctx.storage.sql
+        .exec(`SELECT slug FROM shops WHERE slug = ?`, p.slug)
+        .toArray();
+      if (exists.length === 0) {
+        this.ctx.storage.sql.exec(
+          `INSERT INTO shops (slug, name, config_json, created_at) VALUES (?, ?, ?, ?)`,
+          p.slug,
+          p.name,
+          JSON.stringify(p.cfg),
+          now,
+        );
+        const stub = this.env.COFFEE_SHOP.get(this.env.COFFEE_SHOP.idFromName(p.slug));
+        await stub.fetch(
+          new Request("https://internal/_internal/config", {
+            method: "POST",
+            headers: { "x-tenant": p.slug },
+            body: JSON.stringify(p.cfg),
+          }),
+        );
+        await stub.fetch(
+          new Request("https://internal/_internal/seed-promo", {
+            method: "POST",
+            headers: { "x-tenant": p.slug },
+            body: JSON.stringify(p.promo),
+          }),
+        );
+      }
+    }
+
+    this.ctx.storage.sql.exec(
+      `INSERT OR REPLACE INTO platform_meta (key, value) VALUES ('demo_locations_v1', '1')`,
+    );
   }
 
   private getSession(request: Request): string | null {
@@ -279,6 +452,190 @@ export class PlatformDO extends DurableObject<Env> {
           expiresAt: Number(r.expires_at),
           scope: "global",
         })),
+      });
+    }
+
+    if (path === "/_platform/shops" && request.method === "GET") {
+      await this.ensureLocationsSeeded();
+      const now = Math.floor(Date.now() / 1000);
+      const globalRows = this.ctx.storage.sql
+        .exec(
+          `SELECT id, title, percent_off, expires_at FROM global_promos WHERE active = 1 AND expires_at > ? ORDER BY percent_off DESC, created_at DESC`,
+          now,
+        )
+        .toArray();
+      const globalPromos: ShopDiscount[] = globalRows.map((r) => ({
+        id: String(r.id),
+        title: String(r.title),
+        percentOff: Number(r.percent_off),
+        expiresAt: Number(r.expires_at),
+        scope: "global",
+      }));
+
+      const latParam = url.searchParams.get("lat");
+      const lngParam = url.searchParams.get("lng");
+      const userLat = latParam !== null && latParam !== "" ? Number(latParam) : null;
+      const userLng = lngParam !== null && lngParam !== "" ? Number(lngParam) : null;
+      const hasCoords =
+        userLat !== null && userLng !== null && Number.isFinite(userLat) && Number.isFinite(userLng);
+
+      const discountQ = (url.searchParams.get("discount") ?? "").trim().toLowerCase();
+      const minOff = Number(url.searchParams.get("minOff") ?? "0") || 0;
+      const openOnly = url.searchParams.get("openOnly") === "1" || url.searchParams.get("openOnly") === "true";
+      const searchQ = (url.searchParams.get("q") ?? "").trim().toLowerCase();
+      const sort = url.searchParams.get("sort") || (hasCoords ? "closest" : "discount");
+
+      const shopRows = this.ctx.storage.sql
+        .exec(`SELECT slug, name, config_json, created_at FROM shops ORDER BY created_at ASC`)
+        .toArray();
+
+      const allShops = await Promise.all(
+        shopRows.map(async (r) => {
+          const slug = String(r.slug);
+          const name = String(r.name);
+          const cfg = JSON.parse(String(r.config_json)) as Record<string, string>;
+          const stub = this.env.COFFEE_SHOP.get(this.env.COFFEE_SHOP.idFromName(slug));
+          const infoRes = await stub
+            .fetch(new Request("https://internal/_internal/public-info", { headers: { "x-tenant": slug } }))
+            .catch(() => null);
+          const info: PublicShopInfo =
+            infoRes && infoRes.ok
+              ? ((await infoRes.json()) as PublicShopInfo)
+              : { activePromos: [], signatureDrinks: ["Oat Flat White", "Double Espresso", "Cold Brew"], drinkCount: 8 };
+
+          const shopLat = cfg.lat !== undefined && cfg.lat !== "" ? Number(cfg.lat) : null;
+          const shopLng = cfg.lng !== undefined && cfg.lng !== "" ? Number(cfg.lng) : null;
+          const validShopCoords =
+            shopLat !== null && shopLng !== null && Number.isFinite(shopLat) && Number.isFinite(shopLng);
+          const distanceKm =
+            hasCoords && validShopCoords ? haversineKm(userLat, userLng, shopLat, shopLng) : null;
+          const walkMinutes =
+            distanceKm !== null ? Math.max(1, Math.round((distanceKm / 4.8) * 60)) : null;
+
+          const openHour = Number(cfg["opening-hour"] ?? "7");
+          const closeHour = Number(cfg["closing-hour"] ?? "18");
+          const offsetMins = Number(cfg["utc-offset-minutes"] ?? "60");
+          const localHour = new Date((now + offsetMins * 60) * 1000).getUTCHours();
+          const openNow = localHour >= openHour && localHour < closeHour;
+
+          const discounts: ShopDiscount[] = [...info.activePromos, ...globalPromos].sort(
+            (a, b) => b.percentOff - a.percentOff,
+          );
+          const maxDiscountPercent = discounts.reduce((m, d) => Math.max(m, d.percentOff), 0);
+
+          return {
+            slug,
+            name,
+            tagline: cfg.tagline || "",
+            location: {
+              address: cfg.address || "",
+              neighborhood: cfg.neighborhood || "",
+              city: cfg.city || "",
+              lat: validShopCoords ? shopLat : null,
+              lng: validShopCoords ? shopLng : null,
+            },
+            hours: { open: openHour, close: closeHour, openNow },
+            stampsRequired: Number(cfg["stamps-required"] ?? "8"),
+            distanceKm,
+            walkMinutes,
+            maxDiscountPercent,
+            discounts,
+            signatureDrinks: info.signatureDrinks,
+            drinkCount: info.drinkCount,
+            kioskUrl: `/t/${slug}/kiosk`,
+            menuUrl: `/menu/${slug}.html`,
+          };
+        }),
+      );
+
+      // Build deduplicated network discount index before applying filters so the UI always shows all deals
+      const discountMap = new Map<
+        string,
+        { id: string; title: string; percentOff: number; scope: "local" | "global"; shopSlugs: string[] }
+      >();
+      const citiesSet = new Set<string>();
+      for (const s of allShops) {
+        if (s.location.city) citiesSet.add(s.location.city);
+        for (const d of s.discounts) {
+          const key = d.scope === "global" ? `global:${d.id}` : `local:${d.title.toLowerCase()}:${d.percentOff}`;
+          const existing = discountMap.get(key);
+          if (existing) {
+            if (!existing.shopSlugs.includes(s.slug)) existing.shopSlugs.push(s.slug);
+          } else {
+            discountMap.set(key, {
+              id: d.id,
+              title: d.title,
+              percentOff: d.percentOff,
+              scope: d.scope,
+              shopSlugs: [s.slug],
+            });
+          }
+        }
+      }
+
+      let filtered = allShops;
+      if (discountQ) {
+        filtered = filtered.filter((s) =>
+          s.discounts.some(
+            (d) => d.id.toLowerCase() === discountQ || d.title.toLowerCase().includes(discountQ),
+          ),
+        );
+      }
+      if (minOff > 0) {
+        filtered = filtered.filter((s) => s.maxDiscountPercent >= minOff);
+      }
+      if (openOnly) {
+        filtered = filtered.filter((s) => s.hours.openNow);
+      }
+      if (searchQ) {
+        filtered = filtered.filter((s) => {
+          const hay = [
+            s.name,
+            s.slug,
+            s.tagline,
+            s.location.address,
+            s.location.neighborhood,
+            s.location.city,
+            ...s.signatureDrinks,
+            ...s.discounts.map((d) => `${d.title} ${d.percentOff}%`),
+          ]
+            .join(" ")
+            .toLowerCase();
+          return hay.includes(searchQ);
+        });
+      }
+
+      filtered.sort((a, b) => {
+        if (sort === "closest" && hasCoords) {
+          const da = a.distanceKm ?? Number.POSITIVE_INFINITY;
+          const db = b.distanceKm ?? Number.POSITIVE_INFINITY;
+          if (da !== db) return da - db;
+        }
+        if (sort === "discount") {
+          if (b.maxDiscountPercent !== a.maxDiscountPercent) {
+            return b.maxDiscountPercent - a.maxDiscountPercent;
+          }
+          if (hasCoords) {
+            const da = a.distanceKm ?? Number.POSITIVE_INFINITY;
+            const db = b.distanceKm ?? Number.POSITIVE_INFINITY;
+            if (da !== db) return da - db;
+          }
+        }
+        if (sort === "name") {
+          return a.name.localeCompare(b.name);
+        }
+        return b.maxDiscountPercent - a.maxDiscountPercent || a.name.localeCompare(b.name);
+      });
+
+      const discountSummaries = [...discountMap.values()].sort(
+        (a, b) => b.percentOff - a.percentOff || b.shopSlugs.length - a.shopSlugs.length,
+      );
+
+      return Response.json({
+        shops: filtered,
+        totalShops: allShops.length,
+        discounts: discountSummaries,
+        cities: [...citiesSet].sort(),
       });
     }
 
@@ -380,6 +737,7 @@ export class PlatformDO extends DurableObject<Env> {
     }
 
     if (path === "/admin/api/shops" && request.method === "GET") {
+      await this.ensureLocationsSeeded();
       const rows = this.ctx.storage.sql
         .exec(`SELECT slug, name, config_json, created_at FROM shops ORDER BY created_at ASC`)
         .toArray();
@@ -400,6 +758,12 @@ export class PlatformDO extends DurableObject<Env> {
         stampsRequired?: number;
         openingHour?: number;
         closingHour?: number;
+        address?: string;
+        neighborhood?: string;
+        city?: string;
+        lat?: number | string;
+        lng?: number | string;
+        tagline?: string;
       };
       const slug = (body.slug ?? "").trim().toLowerCase();
       if (!TENANT_RE.test(slug)) {
@@ -412,7 +776,7 @@ export class PlatformDO extends DurableObject<Env> {
         return Response.json({ error: "shop_already_exists" }, { status: 409 });
       }
       const name = (body.name ?? slug).trim() || slug;
-      const cfg = {
+      const cfg: Record<string, string> = {
         "shop-name": name,
         "stamps-required": String(body.stampsRequired ?? 8),
         "opening-hour": String(body.openingHour ?? 7),
@@ -420,6 +784,16 @@ export class PlatformDO extends DurableObject<Env> {
         "utc-offset-minutes": "60",
         "demo-data": "on",
       };
+      if (body.address?.trim()) cfg.address = body.address.trim();
+      if (body.neighborhood?.trim()) cfg.neighborhood = body.neighborhood.trim();
+      if (body.city?.trim()) cfg.city = body.city.trim();
+      if (body.tagline?.trim()) cfg.tagline = body.tagline.trim();
+      if (body.lat !== undefined && body.lat !== "" && Number.isFinite(Number(body.lat))) {
+        cfg.lat = String(Number(body.lat));
+      }
+      if (body.lng !== undefined && body.lng !== "" && Number.isFinite(Number(body.lng))) {
+        cfg.lng = String(Number(body.lng));
+      }
       this.ctx.storage.sql.exec(
         `INSERT INTO shops (slug, name, config_json, created_at) VALUES (?, ?, ?, ?)`,
         slug,
@@ -449,6 +823,12 @@ export class PlatformDO extends DurableObject<Env> {
         stampsRequired?: number;
         openingHour?: number;
         closingHour?: number;
+        address?: string;
+        neighborhood?: string;
+        city?: string;
+        lat?: number | string;
+        lng?: number | string;
+        tagline?: string;
       };
       const cfg = JSON.parse(String(rows[0].config_json)) as Record<string, string>;
       const name = body.name?.trim() || String(rows[0].name);
@@ -456,6 +836,18 @@ export class PlatformDO extends DurableObject<Env> {
       if (body.stampsRequired !== undefined) cfg["stamps-required"] = String(body.stampsRequired);
       if (body.openingHour !== undefined) cfg["opening-hour"] = String(body.openingHour);
       if (body.closingHour !== undefined) cfg["closing-hour"] = String(body.closingHour);
+      if (body.address !== undefined) cfg.address = body.address.trim();
+      if (body.neighborhood !== undefined) cfg.neighborhood = body.neighborhood.trim();
+      if (body.city !== undefined) cfg.city = body.city.trim();
+      if (body.tagline !== undefined) cfg.tagline = body.tagline.trim();
+      if (body.lat !== undefined) {
+        if (body.lat === "") delete cfg.lat;
+        else if (Number.isFinite(Number(body.lat))) cfg.lat = String(Number(body.lat));
+      }
+      if (body.lng !== undefined) {
+        if (body.lng === "") delete cfg.lng;
+        else if (Number.isFinite(Number(body.lng))) cfg.lng = String(Number(body.lng));
+      }
       this.ctx.storage.sql.exec(
         `UPDATE shops SET name = ?, config_json = ? WHERE slug = ?`,
         name,
@@ -540,6 +932,18 @@ export class PlatformDO extends DurableObject<Env> {
   }
 }
 
+function haversineKm(lat1: number, lng1: number, lat2: number, lng2: number): number {
+  const toRad = (deg: number) => (deg * Math.PI) / 180;
+  const R = 6371;
+  const dLat = toRad(lat2 - lat1);
+  const dLng = toRad(lng2 - lng1);
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos(toRad(lat1)) * Math.cos(toRad(lat2)) * Math.sin(dLng / 2) ** 2;
+  const km = 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
+  return Number(km.toFixed(2));
+}
+
 function resolveTenant(request: Request, url: URL): string {
   const header = request.headers.get("x-tenant")?.trim().toLowerCase();
   if (header && TENANT_RE.test(header)) return header;
@@ -618,10 +1022,17 @@ export default {
       return platform.fetch(request);
     }
 
+    if (request.method === "GET" && url.pathname === "/api/shops") {
+      const platform = env.PLATFORM.get(env.PLATFORM.idFromName("platform"));
+      const forwardUrl = new URL(request.url);
+      forwardUrl.pathname = "/_platform/shops";
+      return platform.fetch(new Request(forwardUrl.toString(), { method: "GET" }));
+    }
+
     const tMatch = url.pathname.match(/^\/t\/([a-z0-9][a-z0-9-]{0,31})(\/.*)?$/);
     if (tMatch) {
       const slug = tMatch[1];
-      const rest = tMatch[2] || "/";
+      const rest = !tMatch[2] || tMatch[2] === "/" ? "/kiosk" : tMatch[2];
       return new Response(null, {
         status: 302,
         headers: {
@@ -643,7 +1054,9 @@ export default {
       const ext = menuMatch[2] === "json" ? "json" : "html";
       const v = url.searchParams.get("v");
       const cache = (caches as unknown as { default: Cache }).default;
-      const cacheUrl = v ? `${url.origin}/menu/${slug}.${ext}?v=${encodeURIComponent(v)}` : `${url.origin}/menu/${slug}.${ext}`;
+      const cacheUrl = v
+        ? `${url.origin}/menu/${slug}.${ext}?v=${encodeURIComponent(v)}&t=${MENU_TEMPLATE_VERSION}`
+        : `${url.origin}/menu/${slug}.${ext}?t=${MENU_TEMPLATE_VERSION}`;
       const cacheReq = new Request(cacheUrl, { method: "GET" });
       const cached = await cache.match(cacheReq);
       if (cached) return cached;
@@ -667,6 +1080,9 @@ export default {
         url.pathname === "/index.html" ||
         url.pathname === "/barista" ||
         url.pathname === "/owner" ||
+        url.pathname === "/me" ||
+        url.pathname === "/shops" ||
+        url.pathname === "/kiosk" ||
         /^\/m\/[^/]+$/.test(url.pathname))
     ) {
       return new Response(APP_HTML, {
@@ -762,8 +1178,8 @@ export default {
       const cache = (caches as unknown as { default: Cache }).default;
       ctx.waitUntil(
         Promise.all([
-          cache.delete(new Request(`${url.origin}/menu/${tenant}.html`)),
-          cache.delete(new Request(`${url.origin}/menu/${tenant}.json`)),
+          cache.delete(new Request(`${url.origin}/menu/${tenant}.html?t=${MENU_TEMPLATE_VERSION}`)),
+          cache.delete(new Request(`${url.origin}/menu/${tenant}.json?t=${MENU_TEMPLATE_VERSION}`)),
         ]),
       );
     }

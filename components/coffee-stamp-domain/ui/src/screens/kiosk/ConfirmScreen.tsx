@@ -20,8 +20,8 @@ const STATUS: Record<string, [string, string]> = {
 const STATUS_STYLE: Record<string, string> = {
   queued: "border-border bg-secondary text-secondary-foreground",
   brewing: "border-sky-500 bg-sky-50 text-sky-800",
-  ready: "border-emerald-500 bg-emerald-50 text-emerald-800",
-  picked_up: "border-emerald-500 bg-emerald-50 text-emerald-800",
+  ready: "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200",
+  picked_up: "border-emerald-500 bg-emerald-50 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-200",
 }
 
 type BindState = "none" | "qr" | "expired" | "bound"

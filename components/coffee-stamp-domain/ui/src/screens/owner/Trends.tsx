@@ -6,6 +6,7 @@ import type { Json } from "@/lib/api"
 import { cn } from "@/lib/utils"
 import { Bar, Muted, Panel, StatTile } from "./Panel"
 import { Segmented } from "./Segmented"
+import { extractSeriesPoints, SegmentedChart, type ChartMode } from "./SegmentedChart"
 import { euro, num, pad2, plural, type Req } from "./util"
 
 interface Filters {
@@ -227,51 +228,15 @@ function Hist({ rows, label, valueKey, total, labelWidth = 96 }: { rows: Json[];
   )
 }
 
-function Days({ days }: { days: Json[] }) {
-  const W = 1000, H = 190, L = 12, R = 12, T = 22, B = 38
-  const pw = W - L - R
-  const ph = H - T - B
-  const max = Math.max(1, ...days.map((x) => num(x.orders)))
-  const slot = pw / days.length
-  const bw = Math.min(46, slot * 0.7)
-  const every = days.length > 16 ? Math.ceil(days.length / 15) : 1
-  return (
-    <svg className="chart block h-auto w-full" viewBox={`0 0 ${W} ${H}`} role="img" aria-label="Orders per day">
-      <line className="grid stroke-border" x1={L} x2={W - R} y1={T + ph} y2={T + ph} />
-      {days.map((dy, i) => {
-        const v = num(dy.orders)
-        const h = (v / max) * ph
-        const x = L + i * slot + (slot - bw) / 2
-        const dt = new Date(String(dy.date) + "T12:00:00")
-        const lbl = isNaN(dt.getTime()) ? String(dy.date).slice(5) : dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })
-        return (
-          <g key={dy.date}>
-            <rect className="bar fill-chart-1" x={x} y={T + ph - h} width={bw} height={h} rx={5}>
-              <title>{`${dy.date}: ${plural(v, "order")}, ${euro(dy.revenueCents)}`}</title>
-            </rect>
-            {v > 0 && (
-              <text className="val fill-foreground text-[13px] font-bold" x={x + bw / 2} y={T + ph - h - 6} textAnchor="middle">
-                {v}
-              </text>
-            )}
-            {i % every === 0 && (
-              <text className="axis fill-muted-foreground text-[12.5px]" x={x + bw / 2} y={H - 14} textAnchor="middle">
-                {lbl}
-              </text>
-            )}
-          </g>
-        )
-      })}
-    </svg>
-  )
-}
-
 const selectClass =
   "h-9 min-w-40 rounded-xl border border-input bg-transparent px-3 text-sm shadow-xs outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50"
 
 export default function Trends({ req }: { req: Req }) {
   const [f, setF] = useState<Filters>(DEFAULT)
   const [metric, setMetric] = useState("orders")
+  const [hourMode, setHourMode] = useState<ChartMode>("stacked")
+  const [dayMode, setDayMode] = useState<ChartMode>("line")
+  const [dayMetric, setDayMetric] = useState<"orders" | "revenue">("orders")
   const [trend, setTrend] = useState<Json | null>(null)
   const [failure, setFailure] = useState("")
   const [loaded, setLoaded] = useState(false)
@@ -465,36 +430,36 @@ export default function Trends({ req }: { req: Req }) {
               <Panel
                 title="Loyalty P&L — Won vs. Given Away"
                 action={
-                  <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-emerald-800">
+                  <span className="rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-extrabold text-emerald-800 dark:text-emerald-300">
                     {loyalty.roiMultiple != null ? `${num(loyalty.roiMultiple)}× return on giveaways` : "No giveaways yet"}
                   </span>
                 }
               >
                 <div id="loyaltyRoi" className="grid grid-cols-2 gap-3">
                   <div className="rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4">
-                    <div className="text-xs font-bold tracking-wide text-emerald-900/75 uppercase">Won from members</div>
-                    <div className="mt-1 text-2xl font-black text-emerald-800 tabular-nums">
+                    <div className="text-xs font-bold tracking-wide text-emerald-900/75 uppercase dark:text-emerald-200/80">Won from members</div>
+                    <div className="mt-1 text-2xl font-black text-emerald-800 tabular-nums dark:text-emerald-300">
                       +{euro(loyalty.memberRevenueCents)}
                     </div>
-                    <div className="mt-1 text-xs text-emerald-900/75">
+                    <div className="mt-1 text-xs text-emerald-900/75 dark:text-emerald-200/75">
                       {num(loyalty.memberOrders)} signed-in orders ({num(loyalty.uniqueMembers)} members)
                     </div>
                   </div>
                   <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4">
-                    <div className="text-xs font-bold tracking-wide text-amber-900/75 uppercase">Free coffees given</div>
-                    <div className="mt-1 text-2xl font-black text-amber-900 tabular-nums">
+                    <div className="text-xs font-bold tracking-wide text-amber-900/75 uppercase dark:text-amber-200/80">Free coffees given</div>
+                    <div className="mt-1 text-2xl font-black text-amber-900 tabular-nums dark:text-amber-300">
                       −{euro(loyalty.freeCoffeeCostCents)}
                     </div>
-                    <div className="mt-1 text-xs text-amber-900/75">
+                    <div className="mt-1 text-xs text-amber-900/75 dark:text-amber-200/75">
                       {num(loyalty.freeCoffeesCount)} free coffees redeemed
                     </div>
                   </div>
                   <div className="rounded-2xl border border-rose-500/25 bg-rose-500/10 p-4">
-                    <div className="text-xs font-bold tracking-wide text-rose-900/75 uppercase">Promo discounts</div>
-                    <div className="mt-1 text-2xl font-black text-rose-900 tabular-nums">
+                    <div className="text-xs font-bold tracking-wide text-rose-900/75 uppercase dark:text-rose-200/80">Promo discounts</div>
+                    <div className="mt-1 text-2xl font-black text-rose-900 tabular-nums dark:text-rose-300">
                       −{euro(loyalty.promoDiscountCostCents)}
                     </div>
-                    <div className="mt-1 text-xs text-rose-900/75">
+                    <div className="mt-1 text-xs text-rose-900/75 dark:text-rose-200/75">
                       {num(loyalty.promoOrdersCount)} discounted orders
                     </div>
                   </div>
@@ -575,25 +540,119 @@ export default function Trends({ req }: { req: Req }) {
           <Panel
             title={<span id="hourTitle">{`${METRICS[metric].title}, opening to closing`}</span>}
             action={
-              <Segmented
-                id="hourMetric"
-                label="Metric"
-                dataAttr="data-m"
-                value={metric}
-                onChange={(v) => setMetric(String(v))}
-                items={[
-                  { v: "orders", label: "Orders", id: "metricOrders" },
-                  { v: "coffees", label: "Coffees", id: "metricCoffees" },
-                  { v: "revenue", label: "Revenue", id: "metricRevenue" },
-                  { v: "wait", label: "Avg wait", id: "metricWait" },
-                ]}
-              />
+              <div className="flex flex-wrap items-center gap-2">
+                {metric !== "wait" && (
+                  <Segmented
+                    id="hourChartMode"
+                    label="Chart type"
+                    dataAttr="data-v"
+                    size="sm"
+                    value={hourMode}
+                    onChange={(v) => setHourMode(String(v) as ChartMode)}
+                    items={[
+                      { v: "stacked", label: "Stacked" },
+                      { v: "grouped", label: "Grouped" },
+                      { v: "line", label: "Line" },
+                      { v: "percent", label: "100% Mix" },
+                    ]}
+                  />
+                )}
+                <Segmented
+                  id="hourMetric"
+                  label="Metric"
+                  dataAttr="data-m"
+                  size="sm"
+                  value={metric}
+                  onChange={(v) => setMetric(String(v))}
+                  items={[
+                    { v: "orders", label: "Orders", id: "metricOrders" },
+                    { v: "coffees", label: "Coffees", id: "metricCoffees" },
+                    { v: "revenue", label: "Revenue", id: "metricRevenue" },
+                    { v: "wait", label: "Avg wait", id: "metricWait" },
+                  ]}
+                />
+              </div>
             }
           >
             <div id="hourChart">
-              <HourChart d={trend} metric={metric} />
+              {metric === "wait" ? (
+                <HourChart d={trend} metric={metric} />
+              ) : (
+                <SegmentedChart
+                  mode={hourMode}
+                  metric={metric as "orders" | "coffees" | "revenue"}
+                  caption={`hour of day${trend.openHour != null ? ` · open ${pad2(num(trend.openHour))}:00–${pad2(num(trend.closeHour))}:00` : ""}`}
+                  points={extractSeriesPoints(
+                    (trend.byHour as Json[]) || [],
+                    metric as "orders" | "coffees" | "revenue",
+                    (h) => {
+                      const hr = num(h.hour)
+                      const open = trend.openHour == null ? -1 : num(trend.openHour)
+                      const close = trend.closeHour == null ? 99 : num(trend.closeHour)
+                      return {
+                        key: String(hr),
+                        label: pad2(hr),
+                        title: hourRange(hr),
+                        closed: hr < open || hr >= close,
+                      }
+                    },
+                  )}
+                />
+              )}
             </div>
           </Panel>
+
+          {showDays && (
+            <Panel
+              id="dayPanel"
+              title="Daily trend — Logged-in vs. Discounted vs. Free vs. Guest"
+              action={
+                <div className="flex flex-wrap items-center gap-2">
+                  <Segmented
+                    id="dayChartMode"
+                    label="Daily chart type"
+                    dataAttr="data-v"
+                    size="sm"
+                    value={dayMode}
+                    onChange={(v) => setDayMode(String(v) as ChartMode)}
+                    items={[
+                      { v: "line", label: "Line" },
+                      { v: "stacked", label: "Stacked" },
+                      { v: "grouped", label: "Grouped" },
+                      { v: "percent", label: "100% Mix" },
+                    ]}
+                  />
+                  <Segmented
+                    id="dayMetric"
+                    label="Daily metric"
+                    dataAttr="data-m"
+                    size="sm"
+                    value={dayMetric}
+                    onChange={(v) => setDayMetric(String(v) as "orders" | "revenue")}
+                    items={[
+                      { v: "orders", label: "Orders" },
+                      { v: "revenue", label: "Revenue" },
+                    ]}
+                  />
+                </div>
+              }
+            >
+              <div id="dayStrip">
+                <SegmentedChart
+                  mode={dayMode}
+                  metric={dayMetric}
+                  height={300}
+                  points={extractSeriesPoints(byDay, dayMetric, (dy) => {
+                    const dt = new Date(String(dy.date) + "T12:00:00")
+                    const lbl = isNaN(dt.getTime())
+                      ? String(dy.date).slice(5)
+                      : dt.toLocaleDateString(undefined, { weekday: "short", day: "numeric" })
+                    return { key: String(dy.date), label: lbl, title: String(dy.date) }
+                  })}
+                />
+              </div>
+            </Panel>
+          )}
 
           <Panel title="Busy times: weekday × hour">
             <div id="heatmap">
@@ -613,14 +672,6 @@ export default function Trends({ req }: { req: Req }) {
               </div>
             </Panel>
           </div>
-
-          {showDays && (
-            <Panel id="dayPanel" title="Orders per day">
-              <div id="dayStrip">
-                <Days days={byDay} />
-              </div>
-            </Panel>
-          )}
         </div>
       )}
     </section>

@@ -196,7 +196,7 @@ export default function OrderPanel({
                 aria-pressed={o.id === promo}
                 aria-label={`${o.title}, use ${o.percentOff} percent off`}
                 onClick={() => onOffer(o.id)}
-                className="offer lift flex items-center gap-1.5 rounded-xl border-2 border-emerald-500/40 bg-emerald-50 px-3.5 py-2 text-sm font-bold text-emerald-900 shadow-xs aria-pressed:border-emerald-600 aria-pressed:bg-emerald-600 aria-pressed:text-white"
+                className="offer lift flex items-center gap-1.5 rounded-xl border-2 border-emerald-500/40 bg-emerald-50 px-3.5 py-2 text-sm font-bold text-emerald-900 shadow-xs aria-pressed:border-emerald-600 aria-pressed:bg-emerald-600 aria-pressed:text-white dark:bg-emerald-500/15 dark:text-emerald-200"
               >
                 <span>−{o.percentOff}%</span>
                 <span className="font-medium opacity-85">{o.title}</span>
@@ -213,7 +213,7 @@ export default function OrderPanel({
             type="button"
             aria-pressed={free}
             onClick={onFree}
-            className="lift flex min-h-[76px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-emerald-500/50 bg-emerald-50 text-2xl font-extrabold text-emerald-800 shadow-md aria-pressed:border-emerald-600 aria-pressed:bg-emerald-600 aria-pressed:text-white"
+            className="lift flex min-h-[76px] w-full items-center justify-center gap-3 rounded-2xl border-2 border-emerald-500/50 bg-emerald-50 text-2xl font-extrabold text-emerald-800 shadow-md aria-pressed:border-emerald-600 aria-pressed:bg-emerald-600 aria-pressed:text-white dark:bg-emerald-500/15 dark:text-emerald-200"
           >
             <Gift className="size-7" /> Use my free coffee
           </button>

@@ -254,11 +254,227 @@ export function computeLoyaltyRoi(sql: SqlStorage, days = 7): LoyaltyRoi {
   };
 }
 
+export interface SegmentBucket {
+  orders: number;
+  coffees: number;
+  revenueCents: number;
+  discountCents: number;
+}
+
+export interface OrderSegments {
+  memberFull: SegmentBucket;
+  memberDiscounted: SegmentBucket;
+  memberFree: SegmentBucket;
+  guest: SegmentBucket;
+}
+
+function emptySegments(): OrderSegments {
+  return {
+    memberFull: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+    memberDiscounted: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+    memberFree: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+    guest: { orders: 0, coffees: 0, revenueCents: 0, discountCents: 0 },
+  };
+}
+
+export function enrichTrendsWithSegments(
+  sql: SqlStorage,
+  trend: Record<string, unknown>,
+  opts: { days: number; drink?: string; items?: string; who?: string },
+): Record<string, unknown> {
+  const days = Math.max(1, Math.min(90, opts.days || 7));
+  const offsetMins = Number(trend.utcOffsetMinutes ?? 0);
+  const nowSec = Number(nowSecs());
+  const localNowMs = (nowSec + offsetMins * 60) * 1000;
+  const localNowDate = new Date(localNowMs);
+  localNowDate.setUTCHours(0, 0, 0, 0);
+  const startLocalDayMs = localNowDate.getTime() - (days - 1) * 86400 * 1000;
+
+  const byHourMap = new Map<number, OrderSegments>();
+  const byDayMap = new Map<string, OrderSegments>();
+
+  const rows = sql.exec(`SELECT data FROM records WHERE collection = 'orders'`).toArray();
+  for (const r of rows) {
+    let o: Record<string, unknown>;
+    try {
+      o = JSON.parse(String(r.data));
+    } catch {
+      continue;
+    }
+    const placedAt = Number(o.placedAt ?? 0);
+    const localMs = (placedAt + offsetMins * 60) * 1000;
+    if (localMs < startLocalDayMs) continue;
+
+    const cardId = typeof o.cardId === "string" && o.cardId ? o.cardId : null;
+    if (opts.who === "member" && !cardId) continue;
+    if (opts.who === "guest" && cardId) continue;
+
+    const orderItems = Array.isArray(o.items) ? (o.items as Array<{ drink?: string; qty?: number }>) : [];
+    const totalCoffees = orderItems.reduce((a, it) => a + Number(it.qty ?? 1), 0) || Number(o.itemCount ?? 1);
+    if (opts.items === "1" && totalCoffees !== 1) continue;
+    if (opts.items === "2" && totalCoffees !== 2) continue;
+    if (opts.items === "3+" && totalCoffees < 3) continue;
+
+    let coffees = totalCoffees;
+    if (opts.drink) {
+      const match = orderItems.filter((it) => it.drink === opts.drink);
+      if (match.length === 0) continue;
+      coffees = match.reduce((a, it) => a + Number(it.qty ?? 1), 0);
+    }
+
+    const approved = o.purchaseApprovedAt !== null && o.purchaseApprovedAt !== undefined;
+    const priceCents = Number(o.priceCents ?? 0);
+    const discountCents = Number(o.discountCents ?? 0);
+    const chargeCents = approved ? Math.max(0, priceCents - discountCents) : 0;
+    const disc = approved ? discountCents : 0;
+    const isFree = Boolean(o.freeCoffee);
+
+    const key: keyof OrderSegments = !cardId
+      ? "guest"
+      : isFree
+        ? "memberFree"
+        : discountCents > 0
+          ? "memberDiscounted"
+          : "memberFull";
+
+    const d = new Date(localMs);
+    const hr = d.getUTCHours();
+    const dayStr = d.toISOString().slice(0, 10);
+
+    const hSeg = byHourMap.get(hr) ?? emptySegments();
+    hSeg[key].orders += 1;
+    hSeg[key].coffees += coffees;
+    hSeg[key].revenueCents += chargeCents;
+    hSeg[key].discountCents += disc;
+    byHourMap.set(hr, hSeg);
+
+    const dSeg = byDayMap.get(dayStr) ?? emptySegments();
+    dSeg[key].orders += 1;
+    dSeg[key].coffees += coffees;
+    dSeg[key].revenueCents += chargeCents;
+    dSeg[key].discountCents += disc;
+    byDayMap.set(dayStr, dSeg);
+  }
+
+  const byHour = Array.isArray(trend.byHour)
+    ? (trend.byHour as Array<Record<string, unknown>>).map((h) => ({
+        ...h,
+        segments: byHourMap.get(Number(h.hour)) ?? emptySegments(),
+      }))
+    : [];
+
+  const byDay = Array.isArray(trend.byDay)
+    ? (trend.byDay as Array<Record<string, unknown>>).map((dy) => ({
+        ...dy,
+        segments: byDayMap.get(String(dy.date)) ?? emptySegments(),
+      }))
+    : [];
+
+  return {
+    ...trend,
+    byHour,
+    byDay,
+    loyalty: computeLoyaltyRoi(sql, days),
+  };
+}
+
 export function getShopConfig(sql: SqlStorage): Record<string, string> {
   const rows = sql.exec(`SELECT key, value FROM shop_config`).toArray();
   const out: Record<string, string> = {};
   for (const r of rows) out[String(r.key)] = String(r.value);
   return out;
+}
+
+export interface ShopDiscount {
+  id: string;
+  title: string;
+  percentOff: number;
+  expiresAt: number;
+  scope: "local" | "global";
+}
+
+export interface PublicShopInfo {
+  activePromos: ShopDiscount[];
+  signatureDrinks: string[];
+  drinkCount: number;
+}
+
+const DEFAULT_SIGNATURE_DRINKS = ["Oat Flat White", "Double Espresso", "Cold Brew"];
+
+export function getPublicShopInfo(sql: SqlStorage): PublicShopInfo {
+  const now = Number(nowSecs());
+  const promoRows = sql.exec(`SELECT data FROM records WHERE collection = 'promos'`).toArray();
+  const activePromos: ShopDiscount[] = [];
+  for (const r of promoRows) {
+    try {
+      const p = JSON.parse(String(r.data)) as {
+        id?: string;
+        title?: string;
+        percentOff?: number;
+        expiresAt?: number;
+        sentAt?: number | null;
+        ended?: boolean;
+      };
+      if (!p.id || !p.title || p.ended) continue;
+      if (p.sentAt === null || p.sentAt === undefined) continue;
+      const exp = Number(p.expiresAt ?? 0);
+      if (exp > 0 && exp <= now) continue;
+      activePromos.push({
+        id: p.id,
+        title: p.title,
+        percentOff: Number(p.percentOff ?? 0),
+        expiresAt: exp,
+        scope: "local",
+      });
+    } catch {
+      // skip malformed record
+    }
+  }
+  activePromos.sort((a, b) => b.percentOff - a.percentOff);
+
+  const menuRows = sql.exec(`SELECT data FROM records WHERE collection = 'menu'`).toArray();
+  const drinks: string[] = [];
+  for (const r of menuRows) {
+    try {
+      const m = JSON.parse(String(r.data)) as { name?: string; hidden?: boolean };
+      if (m.name && !m.hidden) drinks.push(m.name);
+    } catch {
+      // skip malformed record
+    }
+  }
+  return {
+    activePromos,
+    signatureDrinks: drinks.length > 0 ? drinks.slice(0, 3) : DEFAULT_SIGNATURE_DRINKS,
+    drinkCount: drinks.length > 0 ? drinks.length : 8,
+  };
+}
+
+export function seedLocalPromoIfEmpty(
+  sql: SqlStorage,
+  promo: { id: string; title: string; percentOff: number; validDays?: number },
+): void {
+  const existing = sql.exec(`SELECT COUNT(*) AS n FROM records WHERE collection = 'promos'`).toArray();
+  if (Number(existing[0]?.n ?? 0) > 0) return;
+  const now = Number(nowSecs());
+  const expiresAt = now + (promo.validDays ?? 60) * 86400;
+  const data = JSON.stringify({
+    id: promo.id,
+    title: promo.title,
+    percentOff: promo.percentOff,
+    createdAt: now,
+    expiresAt,
+    sentAt: now,
+    ended: false,
+    recipients: 0,
+    usedBy: [],
+  });
+  sql.exec(
+    `INSERT OR IGNORE INTO records (collection, id, data, revision, created, updated) VALUES ('promos', ?, ?, 1, ?, ?)`,
+    promo.id,
+    data,
+    now,
+    now,
+  );
 }
 
 export function mintSuperadminToken(sql: SqlStorage, tenant: string, email = "superadmin@coffee.local"): string {

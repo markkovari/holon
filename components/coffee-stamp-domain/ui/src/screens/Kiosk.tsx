@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react"
 import { toast } from "sonner"
 import { Bell, Coffee, LogIn, LogOut } from "lucide-react"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { Button } from "@/components/ui/button"
 import { Card } from "@/components/ui/card"
 import { call, ApiError, type Json } from "@/lib/api"
@@ -315,6 +316,12 @@ export default function Kiosk() {
                 <span className="rounded-full bg-white/10 px-3 py-0.5 text-xs font-bold text-amber-100/90">
                   ☕ Collect {need} stamps anywhere → Free coffee
                 </span>
+                <a
+                  href="/"
+                  className="rounded-full border border-white/20 bg-white/10 px-3 py-0.5 text-xs font-bold text-amber-100 transition hover:bg-white/20"
+                >
+                  📍 All cafés &amp; deals
+                </a>
               </div>
               <h1
                 id="shopName"
@@ -329,6 +336,7 @@ export default function Kiosk() {
           </div>
 
           <div className="flex shrink-0 flex-wrap items-center gap-3">
+            <ThemeToggle variant="hero" />
             {idleNote && (
               <span id="idleNote" role="status" className="rounded-full bg-amber-400/20 px-4 py-2 text-base font-bold text-amber-200">
                 {idleNote}
@@ -431,8 +439,11 @@ export default function Kiosk() {
 
               {globalOrders.length > 0 && (
                 <div id="passportHistory" className="border-t pt-2.5">
-                  <div className="mb-1.5 text-[11px] font-extrabold tracking-wider text-muted-foreground uppercase">
-                    Recent visits across cafés
+                  <div className="mb-1.5 flex items-center justify-between text-[11px] font-extrabold tracking-wider text-muted-foreground uppercase">
+                    <span>Recent visits across cafés</span>
+                    <a href="/me" className="text-primary hover:underline">
+                      Full history →
+                    </a>
                   </div>
                   <div className="flex flex-col gap-1.5">
                     {globalOrders.slice(0, 2).map((o) => (

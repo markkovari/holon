@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react"
 import { Coffee, LogOut } from "lucide-react"
+import { ThemeToggle } from "@/components/ThemeToggle"
 import { Badge } from "@/components/ui/badge"
 import { Button } from "@/components/ui/button"
 import { Input } from "@/components/ui/input"
@@ -104,6 +105,7 @@ export default function Owner() {
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-3">
+          <ThemeToggle />
           <Link id="baristaLink" to="/barista" className="text-sm font-bold text-primary hover:underline">
             Barista view →
           </Link>
