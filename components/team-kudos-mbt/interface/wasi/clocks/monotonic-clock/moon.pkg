@@ -1,0 +1,5 @@
+import {
+  "holon/team-kudos/interface/wasi/io/poll" @poll,
+}
+
+warnings = "-44"

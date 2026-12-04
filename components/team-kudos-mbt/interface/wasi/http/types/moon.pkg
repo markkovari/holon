@@ -1,0 +1,7 @@
+import {
+  "holon/team-kudos/interface/wasi/io/error" @error,
+  "holon/team-kudos/interface/wasi/io/poll" @poll,
+  "holon/team-kudos/interface/wasi/io/streams" @streams,
+}
+
+warnings = "-44"

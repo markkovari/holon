@@ -1,0 +1,9 @@
+import {
+  "holon/team-kudos/interface/wasi/http/types" @types,
+  "holon/team-kudos/interface/wasi/http/outgoing-handler" @outgoing,
+  "holon/team-kudos/interface/wasi/io/streams" @streams,
+  "moonbitlang/core/encoding/utf8" @utf8,
+  "moonbitlang/core/json" @json,
+}
+
+warnings = "-44"

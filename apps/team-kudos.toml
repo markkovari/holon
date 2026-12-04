@@ -1,0 +1,8 @@
+name = "team-kudos"
+domain = "holon-vm.holon.ts.net/apps/team-kudos"
+artifact = "components/target/team_kudos_mbt.wasm"
+port = 3370
+
+[config]
+prompt = "Team Kudos Wall written in MoonBit (wasm32-wasip2) backed by PostgreSQL comp-datalake with category filtering and per-user toggled claps."
+profile = "unrestricted"

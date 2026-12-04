@@ -1,0 +1,6 @@
+import {
+  "holon/team-kudos/interface/wasi/http/types" @types,
+  "holon/team-kudos/app" @app,
+}
+
+warnings = "-44"
